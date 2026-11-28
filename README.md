@@ -701,7 +701,7 @@ The command prints each finding, then the count of roles, then one line per role
 | `// @dead-agent-end <text>` | the end text of the sweep simulation holds the text. |
 | `// @dead-agent-log <text>` | the sweep simulation logs a new line that holds the text. |
 
-A directive stands alone on its line. It marks each `label` property whose key starts on the first line below it that is no line of another `// @dead-agent-end` or `// @dead-agent-log` directive, with no blank line between. The text of a directive is what follows the directive word, with the white space at both ends removed. A role takes the text of each directive that marks one of its `label` properties, in source order, each once.
+A directive stands alone on its line. It marks each `label` property that gives a role and whose key starts on the first line below it that is no line of another `// @dead-agent-end` or `// @dead-agent-log` directive, with no blank line between. The text of a directive is what follows the directive word, with the white space at both ends removed. A role takes the text of each directive that marks one of its `label` properties, in source order, each once.
 
 The dead call of a role is the first call, in the order of the scenarios file and then in call order, whose label gives the role, whose scripted return is no `null`, and whose scenario's own simulation ends with an end text that holds none of the end texts of the role. The scenario's own simulation is the one with no dead call, and the sweep simulation is the one with the dead call.
 
@@ -709,7 +709,7 @@ The end text of a simulation is the `status` of the object it returns when that 
 
 | Rule | What it reports |
 |---|---|
-| `dead-agent-misplaced` | A directive that marks no `label` property. It marks nothing. |
+| `dead-agent-misplaced` | A directive that marks no `label` property that gives a role. It marks nothing. |
 | `dead-agent-no-text` | A directive with no text. It marks nothing. |
 | `dead-agent-unmarked` | A role with no directive. When the sweep simulation of the role makes the calls of the own simulation up to the dead call, the message also says how it ends and what it logs. |
 | `dead-agent-untested` | A role with no dead call. |

@@ -61,6 +61,16 @@ describe('readDeadAgentDirectives', () => {
     assert.deepEqual(readTextDirectives(shared).endTexts, new Map());
   });
 
+  it('gives dead-agent-misplaced for a comment above a label property that gives no role', () => {
+    const text = '// @dead-agent-end no review\nconst a = { label: name };\n';
+
+    assert.deepEqual(readTextDirectives(text), {
+      endTexts: new Map(),
+      logTexts: new Map(),
+      problems: [{ rule: 'dead-agent-misplaced', message: END_MISPLACED, offset: 0 }],
+    });
+  });
+
   it('skips only the lines of dead-agent comments alone, so another comment between gives dead-agent-misplaced', () => {
     const text = "// @dead-agent-end no review\n// @unreached never\nconst a = { label: 'review' };\n";
 

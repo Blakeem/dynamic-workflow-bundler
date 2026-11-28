@@ -29,8 +29,8 @@ const DEAD_AGENT_COMMENT = /^\s*@dead-agent-(end|log)(?=\s|$)/;
 
 /**
  * Reads the `// @dead-agent-end` and `// @dead-agent-log` comments of a workflow script. A comment marks each
- * `label` property whose key starts on the first line below it that is no line of another such comment alone.
- * A misplaced comment and a comment with no text mark nothing.
+ * `label` property that gives a role and whose key starts on the first line below it that is no line of another
+ * such comment alone. A misplaced comment and a comment with no text mark nothing.
  * @param {import('acorn').Comment[]} comments The comments acorn reported for a parse of the script, in source order.
  * @param {string} text The text the script was parsed from.
  * @param {import('./read-roles.js').RolePlace[]} rolePlaces As readRolePlaces gives them.
@@ -78,8 +78,8 @@ function readDeadAgentComment(comment, positionText, markLength) {
  * @param {number} commentLine The line of a comment that is alone on it.
  * @param {Set<number>} aloneCommentLines The line of each dead-agent comment that is alone on it.
  * @param {Map<number, { role: string, valueOffset: number }[]>} roleLabelsByLine As readRoleLabelsByLine gives it.
- * @returns {{ role: string, valueOffset: number }[]} Each `label` property whose key starts on the first line below
- *   the comment that is no line of another dead-agent comment alone.
+ * @returns {{ role: string, valueOffset: number }[]} Each `label` property that gives a role and whose key starts on
+ *   the first line below the comment that is no line of another dead-agent comment alone.
  */
 function readMarkedLabels(commentLine, aloneCommentLines, roleLabelsByLine) {
   let markedLine = commentLine + 1;

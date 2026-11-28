@@ -20,9 +20,9 @@ one with the dead call.
 // @dead-agent-end <text> says that when an agent of the role dies, the end text of the sweep simulation holds
 the text. // @dead-agent-log <text> says that the sweep simulation then logs a new line that holds the text.
 The text is what follows the directive word, with the white space at both ends removed. Such a comment stands
-alone on its line, and it marks each label property whose key starts on the first line below it that is no
-line of another such comment alone, with no blank line between. A role whose label a // @unreached comment
-marks is not swept.
+alone on its line, and it marks each label property that gives a role and whose key starts on the first
+line below it that is no line of another such comment alone, with no blank line between. A role whose
+label a // @unreached comment marks is not swept.
 
 The dead call of a role is the first call, in the order of the scenarios file and then in call order, whose
 label gives the role, whose scripted return is no null, and whose scenario's own simulation ends with an end

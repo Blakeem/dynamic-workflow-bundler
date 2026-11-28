@@ -27,8 +27,8 @@ export function listLineComments(comments, text) {
  * @param {import('./read-roles.js').RolePlace[]} rolePlaces As readRolePlaces gives them.
  * @param {string} positionText As readPositionText gives it.
  * @param {number} markLength As readPositionText gives it.
- * @returns {Map<number, { role: string, valueOffset: number }[]>} By line, each `label` property whose key starts
- *   on it, with the labels of one role in source order.
+ * @returns {Map<number, { role: string, valueOffset: number }[]>} By line, each `label` property that gives a role
+ *   and whose key starts on it, with the labels of one role in source order.
  */
 export function readRoleLabelsByLine(rolePlaces, positionText, markLength) {
   const labelsByLine = new Map();

@@ -120,7 +120,8 @@ describe('dwfb sweep', () => {
     assert.match(stdout, /^Usage: dwfb sweep \[<script>\] \[--scenarios <file>\] \[--config <path>\] \[--json\] \[--help\]\n/);
     assert.match(stdout, /\nA dead call gets null in place of its scripted return/);
     assert.match(stdout, /\n\/\/ @dead-agent-end <text> says [^]* \/\/ @dead-agent-log <text> says /);
-    assert.match(stdout, /A role whose label a \/\/ @unreached comment\nmarks is not swept\./);
+    assert.match(stdout, /it marks each label property that gives a role and whose key starts on the first\nline below it/);
+    assert.match(stdout, /A role whose\nlabel a \/\/ @unreached comment marks is not swept\./);
     assert.match(stdout, /\nThe dead call of a role is the first call/);
     assert.match(stdout, /The end text of a simulation is /);
     assert.match(stdout, /A new log line is /);
