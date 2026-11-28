@@ -1,14 +1,9 @@
-import { parseArgs } from 'node:util';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { cover } from '../src/cover.js';
 import { formatCoverJson } from '../src/format-cover-json.js';
 import { formatCoverText } from '../src/format-cover-text.js';
 import { CONFIG_FILES_TEXT } from '../src/load-config.js';
-import { findConfigTargets } from './find-config-targets.js';
-import { findScriptTarget } from './find-script-target.js';
-import { findScriptUsageProblem } from './find-script-usage-problem.js';
-import { loadTargetScenarios } from './load-target-scenarios.js';
-import { EXIT_FINDINGS, EXIT_SUCCESS, printCommandFailure, printResult, printUsageError } from './print-result.js';
+import { runTargetCommand } from './run-target-command.js';
 
 const COVER_USAGE = `Usage: dwfb cover [<script>] [--scenarios <file>] [--config <path>] [--json] [--help]
 
@@ -42,51 +37,10 @@ Options:
   --help               Print this help.
 `;
 
-const COVER_OPTIONS = Object.freeze({
-  scenarios: { type: 'string' },
-  config: { type: 'string' },
-  json: { type: 'boolean' },
-  help: { type: 'boolean' },
-});
-
 /**
  * @param {string[]} args
  * @returns {Promise<number>}
  */
 export async function runCover(args) {
-  let parsed = null;
-  let problem = null;
-  let targets = null;
-  const coverTargets = [];
-
-  try {
-    parsed = parseArgs({ args, options: COVER_OPTIONS, allowPositionals: true, strict: true });
-  } catch (error) {
-    if (!String(error.code).startsWith('ERR_PARSE_ARGS')) throw error;
-    return printUsageError('dwfb cover', `${error.message}\n\n${COVER_USAGE}`);
-  }
-
-  const { values, positionals } = parsed;
-  const [script] = positionals;
-  if (values.help) return printResult(COVER_USAGE);
-  problem = findScriptUsageProblem(values, positionals, 'covers');
-  if (problem !== null) return printUsageError('dwfb cover', `${problem}.\n\n${COVER_USAGE}`);
-
-  // Every script is covered before any result prints, so a usage error of a later script prints no result.
-  try {
-    targets = script === undefined ? await findConfigTargets(values.config) : [await findScriptTarget(script, values.scenarios, values.config)];
-    for (const target of targets) {
-      // loadTargetScenarios names the workflow of a scenarios file that does not load, which cover() cannot name.
-      await loadTargetScenarios(target);
-      coverTargets.push({ scenarios: target.scenariosFile, result: await cover({ script: target.script, scenarios: target.scenariosFile }) });
-    }
-  } catch (error) {
-    return printCommandFailure('dwfb cover', error);
-  }
-
-  const results = coverTargets.map(({ result }) => result);
-  const isSuccess = results.every((result) => result.ok);
-  const exitCode = isSuccess ? EXIT_SUCCESS : EXIT_FINDINGS;
-  if (values.json) return printResult(`${JSON.stringify(formatCoverJson(coverTargets, isSuccess), null, 2)}\n`, exitCode);
-  return printResult(formatCoverText(results), exitCode);
+  return runTargetCommand(args, { command: 'dwfb cover', verb: 'covers', usage: COVER_USAGE, readResult: cover, formatJson: formatCoverJson, formatText: formatCoverText });
 }

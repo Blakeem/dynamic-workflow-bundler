@@ -1,6 +1,6 @@
 import { formatCount } from './format-count.js';
 import { formatFinding } from './format-finding.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { formatUnreadLine } from './format-unread-line.js';
 
 /** @typedef {import('./cover.js').CoverageResult} CoverageResult */
 /** @typedef {{ reached: boolean, unreachedReason: string | null }} MarkedCoverage A role or a throw site. */
@@ -24,7 +24,7 @@ export function formatCoverText(results) {
  */
 function formatScriptLines(result) {
   const { script, scenarioCount, roles, throwSites, endStates, phases, findings, unread } = result;
-  const lines = [...findings.map(formatFinding), ...unread.map(({ scenario, reason }) => `${script} ${formatHiddenCharacters(scenario)}: not read, since ${reason}.`)];
+  const lines = [...findings.map(formatFinding), ...unread.map((unreadScenario) => formatUnreadLine(script, unreadScenario))];
 
   // cover() gives null lists when a scenario is unread, since a count over some of the scenarios would report a gap that is none.
   if (unread.length > 0) return lines;

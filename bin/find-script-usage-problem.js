@@ -10,7 +10,7 @@ const SCENARIOS_CONFIG_CONFLICT = 'Name --scenarios or --config, not both, since
 
 /**
  * Checks the script and the `--scenarios` and `--config` options of `dwfb simulate`, `dwfb inspect`, `dwfb map`,
- * `dwfb snapshot` or `dwfb cover`. Each command checks its other options after this check gives null.
+ * `dwfb snapshot`, `dwfb cover` or `dwfb sweep`. Each command checks its other options after this check gives null.
  * @param {ScriptValues} values
  * @param {string[]} positionals
  * @param {string} verb What the command does to a script, such as `covers`.

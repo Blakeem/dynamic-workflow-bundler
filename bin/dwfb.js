@@ -8,6 +8,7 @@ import { runLocate } from './run-locate.js';
 import { runMap } from './run-map.js';
 import { runSimulate } from './run-simulate.js';
 import { runSnapshot } from './run-snapshot.js';
+import { runSweep } from './run-sweep.js';
 import { runValidate } from './run-validate.js';
 
 const MAIN_USAGE = `Usage: dwfb <command> [options]
@@ -33,6 +34,10 @@ Commands:
   snapshot [<script>] [--scenarios <file>] [--out <file>]
                                    Run a workflow script against each scenario of a scenarios file, with
                                    no model call, and write one copy of each distinct prompt per role.
+  sweep [<script>] [--scenarios <file>]
+                                   Run each scenario of a workflow script, then one scenario again per
+                                   role with one call of the role dead, with no model call, and report
+                                   each role whose death the script does not show.
   validate [<script>...]           Report each rule of the runtime's contract that a workflow script
                                    breaks.
 
@@ -61,6 +66,7 @@ async function runCommand(args) {
   if (command === 'map') return runMap(commandArgs);
   if (command === 'simulate') return runSimulate(commandArgs);
   if (command === 'snapshot') return runSnapshot(commandArgs);
+  if (command === 'sweep') return runSweep(commandArgs);
   if (command === 'validate') return runValidate(commandArgs);
   if (isMainOption && commandArgs.length > 0) return printUsageError('dwfb', `The option ${command} takes no other argument, and ${JSON.stringify(commandArgs[0])} follows it.\n\n${MAIN_USAGE}`);
   if (command === '--version') return printResult(`${readVersion()}\n`);

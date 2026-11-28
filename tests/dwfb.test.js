@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,10 +13,10 @@ import { map as mapLibrary } from '../src/map.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { listMissingGlobalNames } from '../src/run-simulation.js';
 import { snapshot as snapshotLibrary } from '../src/snapshot.js';
+import { runCommand } from './support/run-command.js';
 import { sliceMarkdownSection } from './support/slice-markdown-section.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
-const COMMAND = fileURLToPath(new URL('../bin/dwfb.js', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const MODULES_ENTRY = join(FIXTURES, 'modules', 'entry.js');
 const CONFIG_FIXTURES = join(FIXTURES, 'config');
@@ -65,16 +64,6 @@ async function copyModulesFixture() {
   const folder = await makeTemporaryFolder();
   await cp(join(FIXTURES, 'modules'), join(folder, 'modules'), { recursive: true });
   return folder;
-}
-
-/**
- * @param {string[]} args
- * @param {string} [cwd]
- * @param {number} [timeout] Milliseconds before the command is killed, which leaves `status` null.
- */
-function runCommand(args, cwd = process.cwd(), timeout = undefined) {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [COMMAND, ...args], { cwd, encoding: 'utf8', timeout });
-  return { status, stdout, stderr };
 }
 
 describe('dwfb', () => {
@@ -2591,6 +2580,32 @@ describe('dwfb cover', () => {
     assert.equal(status, 0);
     assert.match(stdout, /^Usage: dwfb cover \[<script>\] \[--scenarios <file>\] \[--config <path>\] \[--json\] \[--help\]\n[^]*\n {2}--scenarios <file> {3}Read the scenarios of the script from this file\.\n/);
     assert.match(runCommand(['--help']).stdout, /\n {2}build [^\n]*\n[^]*\n {2}cover \[<script>\] \[--scenarios <file>\]\n {35}Run a workflow script[^]*\n {2}inspect /);
+  });
+});
+
+describe('dwfb sweep', () => {
+  const README_SECTION_HEADING = '\n## dwfb sweep\n';
+  const README_RUN_PATTERN = /^\$ dwfb (?<args>sweep [^\n]*)\n(?<output>[^]*?)```$/m;
+
+  it('prints what the README section on dwfb sweep shows, for its example script and scenarios file', async () => {
+    const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+    const section = sliceMarkdownSection(readme, README_SECTION_HEADING);
+    const exampleFiles = [...section.matchAll(README_FILE_PATTERN)].map((match) => match.groups);
+    const run = README_RUN_PATTERN.exec(section)?.groups;
+    const folder = await makeTemporaryFolder();
+
+    assert.deepEqual(exampleFiles.map(({ path }) => path), ['.claude/workflows/fix.js', 'workflows/fix/scenarios.js']);
+    assert.ok(run !== undefined, 'The README section on dwfb sweep shows no $ dwfb sweep command');
+    await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+    for (const { path, code } of exampleFiles) {
+      await mkdir(join(folder, dirname(path)), { recursive: true });
+      await writeFile(join(folder, path), code);
+    }
+    assert.deepEqual(runCommand(run.args.split(' '), folder), { status: 1, stdout: run.output, stderr: '' });
+  });
+
+  it('is listed in the main usage between snapshot and validate', () => {
+    assert.match(runCommand(['--help']).stdout, /\n {2}snapshot [^]*\n {2}sweep \[<script>\] \[--scenarios <file>\]\n {35}Run each scenario of a workflow script, then one scenario again per\n {35}role [^]*\n {2}validate /);
   });
 });
 

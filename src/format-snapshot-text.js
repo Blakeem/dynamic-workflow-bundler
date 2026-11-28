@@ -1,6 +1,7 @@
 import { formatCount } from './format-count.js';
 import { formatFinding } from './format-finding.js';
 import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { formatUnreadLine } from './format-unread-line.js';
 
 /** @typedef {import('./snapshot.js').SnapshotResult} SnapshotResult */
 /** @typedef {import('./snapshot.js').RolePromptSize} RolePromptSize */
@@ -18,7 +19,7 @@ import { formatHiddenCharacters } from './format-hidden-characters.js';
  */
 export function formatSnapshotText(result, findings, fileLine) {
   const { script, unread, callCount, roles, promptBudgetProblems } = result;
-  const lines = [...findings.map(formatFinding), ...unread.map(({ scenario, reason }) => `${script} ${formatHiddenCharacters(scenario)}: not read, since ${reason}.`)];
+  const lines = [...findings.map(formatFinding), ...unread.map((unreadScenario) => formatUnreadLine(script, unreadScenario))];
 
   if (unread.length === 0 && callCount === 0) lines.push(`${script}: no prompt snapshot, since no scenario makes an agent() call.`);
   if (fileLine !== null) lines.push(fileLine);

@@ -4,7 +4,7 @@ import { checkBuiltOut } from './check-built-out.js';
 import { formatConfigTarget } from './find-script-target.js';
 
 /**
- * Finds the script and scenarios file of each workflow that `dwfb simulate` or `dwfb cover` with no script runs:
+ * Finds the script and scenarios file of each workflow that `dwfb simulate`, `dwfb cover` or `dwfb sweep` with no script runs:
  * the out of each workflow of the config file that has scenarios, with its scenarios file, in the order the config
  * file lists them, relative to the working directory.
  * @param {string | undefined} configPath The path `--config` names.
