@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import { simulate } from 'dynamic-workflow-bundler';
-import { compileSchema } from '../src/compile-schema.js';
+import { COMPILE_OUT_OF_STACK_REFUSAL, compileSchema } from '../src/compile-schema.js';
 import { createReturn } from '../src/create-return.js';
 import { loadScenarios } from '../src/load-scenarios.js';
 import { findSimulateFixture } from './support/find-simulate-fixture.js';
@@ -11,6 +11,8 @@ import { findSimulateFixture } from './support/find-simulate-fixture.js';
 const schemaProbe = JSON.parse(await readFile(new URL('./fixtures/runtime/schema-probe.measured.json', import.meta.url), 'utf8'));
 const MINIMAL_RETURN_SCENARIOS = fileURLToPath(new URL('./fixtures/simulate/minimal-return.scenarios.js', import.meta.url));
 const PATTERN_SCHEMA = { type: 'object', properties: { code: { type: 'string', pattern: '^[A-Z]{3}$' } }, required: ['code'] };
+// On Node.js 24.22.1 the JSON check of a schema ran out of stack at 4,000 levels.
+const JSON_CHECK_OUT_OF_STACK_DEPTH = 10000;
 
 /**
  * @param {Record<string, unknown>} keySchema
@@ -120,10 +122,10 @@ describe('createReturn smallest values', () => {
     assert.deepEqual(createReturn(schema), { outer: { inner: false } });
   });
 
-  it('fills the required keys of the root that holds a oneOf beside them', () => {
+  it('throws a UsageError for a root that holds a oneOf beside its required keys, since the API refuses that schema', () => {
     const schema = { type: 'object', properties: { verdict: { type: 'string' }, a: { type: 'string' }, b: { type: 'string' } }, required: ['verdict'], oneOf: [{ required: ['a'] }, { required: ['b'] }] };
 
-    assert.deepEqual(createReturn(schema, { a: 'x' }), { verdict: '', a: 'x' });
+    assertUsageError(schema, { a: 'x' }, 'createReturn() takes a schema with no anyOf, oneOf or allOf at its root, since the API refuses such a schema and agent() returns null for the call');
   });
 });
 
@@ -157,6 +159,67 @@ describe('createReturn values', () => {
     assert.deepEqual(createReturn(constSchema, { k: { a: {} } }), { k: { a: {} } });
   });
 
+  for (const keyword of ['anyOf', 'oneOf']) {
+    describe(`a given object under a ${keyword}`, () => {
+      const closedBranch = (kind) => ({ type: 'object', properties: { kind: { const: kind }, [kind]: { type: 'string' } }, required: ['kind', kind], additionalProperties: false });
+      const union = { type: 'object', properties: { result: { [keyword]: [closedBranch('a'), closedBranch('b')] } }, required: ['result'] };
+      const referencedUnion = {
+        type: 'object',
+        $defs: { a: closedBranch('a'), b: closedBranch('b') },
+        properties: { result: { [keyword]: [{ $ref: '#/$defs/a' }, { $ref: '#/$defs/b' }] } },
+        required: ['result'],
+      };
+
+      it('is filled from the first schema of the list whose const agrees with it, each schema behind a $ref included', () => {
+        for (const schema of [union, referencedUnion]) {
+          assert.deepEqual(createReturn(schema, { result: { kind: 'b', b: 'x' } }), { result: { kind: 'b', b: 'x' } });
+          assert.deepEqual(createReturn(schema, { result: { kind: 'b' } }), { result: { kind: 'b', b: '' } });
+        }
+      });
+
+      it('is filled from the first schema of the list for an object that agrees with it, and a missing key keeps the first schema', () => {
+        assert.deepEqual(createReturn(union, { result: { kind: 'a' } }), { result: { kind: 'a', a: '' } });
+        assert.deepEqual(createReturn(union), { result: { kind: 'a', a: '' } });
+      });
+
+      it('is filled from the first schema of the list whose enum agrees with it', () => {
+        const enumBranch = (kinds, key) => ({ type: 'object', properties: { kind: { enum: kinds }, [key]: { type: 'integer' } }, required: ['kind', key] });
+        const schema = { type: 'object', properties: { result: { [keyword]: [enumBranch(['a', 'b'], 'first'), enumBranch(['c', 'd'], 'second')] } }, required: ['result'] };
+
+        assert.deepEqual(createReturn(schema, { result: { kind: 'd' } }), { result: { kind: 'd', second: 0 } });
+        assert.deepEqual(createReturn(schema, { result: { kind: 'b' } }), { result: { kind: 'b', first: 0 } });
+      });
+
+      it('counts a given 0 as equal to a const of -0, as the validator does', () => {
+        const numberBranch = (kind, key) => ({ type: 'object', properties: { kind: { const: kind }, [key]: { type: 'string' } }, required: ['kind', key], additionalProperties: false });
+        const schema = { type: 'object', properties: { result: { [keyword]: [numberBranch(1, 'one'), numberBranch(-0, 'zero')] } }, required: ['result'] };
+
+        assert.deepEqual(createReturn(schema, { result: { kind: 0 } }), { result: { kind: 0, zero: '' } });
+      });
+
+      it('is filled from the first schema when none agrees, and reads no const that a property reaches through a $ref', () => {
+        const referencedConst = { type: 'object', properties: { kind: { $ref: '#/$defs/x' }, r: { type: 'string' } }, required: ['kind', 'r'] };
+        const schema = { type: 'object', $defs: { x: { const: 'x' } }, properties: { result: { [keyword]: [referencedConst, closedBranch('b')] } }, required: ['result'] };
+
+        assert.throws(() => createReturn(union, { result: { kind: 'c' } }), { name: 'UsageError', message: /^createReturn\(\) cannot make an object that passes the schema at \/result/ });
+        assert.throws(() => createReturn(schema, { result: { kind: 'b' } }), { name: 'UsageError', message: /^createReturn\(\) cannot make an object that passes the schema at \/result/ });
+      });
+
+      it('fills a given {} from the object schema of a nullable list', () => {
+        const schema = { type: 'object', properties: { o: { [keyword]: [{ type: 'object', properties: { s: { type: 'string' } }, required: ['s'] }, { type: 'null' }] } }, required: ['o'] };
+
+        assert.deepEqual(createReturn(schema, { o: {} }), { o: { s: '' } });
+      });
+
+      it('picks no schema of the list by its type, so a given object under a list that starts with null keeps its keys', () => {
+        const schema = { type: 'object', properties: { o: { [keyword]: [{ type: 'null' }, { type: 'object', properties: { s: { type: 'string' } }, required: ['s'] }] } }, required: ['o'] };
+
+        assert.deepEqual(createReturn(schema, { o: { s: 'y' } }), { o: { s: 'y' } });
+        assert.throws(() => createReturn(schema, { o: {} }), { name: 'UsageError', message: 'createReturn() cannot make an object that passes the schema at /o: must be null. Change that value in values' });
+      });
+    });
+  }
+
   it('returns a new object each call, which shares no reference with values or the schema', () => {
     const constSchema = { type: 'object', properties: { fixed: { const: { list: [] } } }, required: ['fixed', 'findings'] };
     const values = { findings: [{ file: 'a.js' }] };
@@ -182,6 +245,13 @@ describe('createReturn errors', () => {
 
   it('throws a UsageError with the refusal for a schema that agent() refuses', () => {
     assertUsageError({ type: 'object', required: 'a' }, {}, 'createReturn() takes a schema that agent() takes, and agent() refuses this one: data/required must be array');
+  });
+
+  it('throws the UsageError of a compile that runs out of stack for a schema nested too deep for its JSON check', () => {
+    let schema = { type: 'object' };
+
+    for (let depth = 0; depth < JSON_CHECK_OUT_OF_STACK_DEPTH; depth += 1) schema = { type: 'object', properties: { a: schema } };
+    assertUsageError(schema, {}, `createReturn() takes a schema that agent() takes, and agent() refuses this one: ${COMPILE_OUT_OF_STACK_REFUSAL}`);
   });
 
   it("throws a UsageError for a schema whose type is not 'object'", () => {
@@ -214,14 +284,34 @@ describe('createReturn errors', () => {
   });
 
   it('throws a UsageError for a check of the object that runs out of stack', () => {
-    assertUsageError({ type: 'object', anyOf: [{ $ref: '#' }] }, {}, 'createReturn() cannot check its object, since the check of it against the schema runs out of stack, as for a schema whose $ref leads back to itself with no key between or an object nested too deep. Change the schema or nest values less deep');
+    assertUsageError({ type: 'object', properties: { a: { anyOf: [{ $ref: '#/properties/a' }] } } }, { a: 1 }, 'createReturn() cannot check its object, since the check of it against the schema runs out of stack, as for a schema whose $ref leads back to itself with no key between or an object nested too deep. Change the schema or nest values less deep');
   });
 });
 
-describe(`createReturn of each schema that Claude Code ${schemaProbe.measuredOn} started with`, () => {
-  for (const { key, schema } of schemaProbe.schemas.filter((probeCase) => probeCase.outcome.started === 'with the schema')) {
-    it(`gives an object that passes the schema "${key}"`, () => {
-      assert.equal(compileSchema(schema).findProblem(createReturn(schema)), null);
+describe(`createReturn of each schema that Claude Code ${schemaProbe.measuredOn} measured`, () => {
+  const startedCases = schemaProbe.schemas.filter((probeCase) => probeCase.outcome.started === 'with the schema');
+  const compileOverflowCases = schemaProbe.schemas.filter((probeCase) => probeCase.outcome.threw?.message.endsWith(COMPILE_OUT_OF_STACK_REFUSAL));
+
+  for (const { key, schema, outcome } of startedCases) {
+    if (outcome.agentFailed !== undefined) {
+      it(`throws a UsageError for the schema "${key}", whose agent the API refused`, () => {
+        assertUsageError(schema, {}, 'createReturn() takes a schema with no anyOf, oneOf or allOf at its root, since the API refuses such a schema and agent() returns null for the call');
+      });
+    } else {
+      // The rules read no const or enum of the root, so values give it.
+      it(`gives an object that passes the schema "${key}"`, () => {
+        assert.equal(compileSchema(schema).findProblem(createReturn(schema, schema.const ?? schema.enum?.[0] ?? {})), null);
+      });
+    }
+  }
+
+  it('measures two schemas whose compile runs out of stack', () => {
+    assert.equal(compileOverflowCases.length, 2);
+  });
+
+  for (const { key, schema } of compileOverflowCases) {
+    it(`throws the UsageError of a schema that agent() refuses for the schema "${key}", whose compile runs out of stack`, () => {
+      assertUsageError(schema, {}, `createReturn() takes a schema that agent() takes, and agent() refuses this one: ${COMPILE_OUT_OF_STACK_REFUSAL}`);
     });
   }
 });

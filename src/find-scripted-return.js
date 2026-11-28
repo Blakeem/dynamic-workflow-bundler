@@ -13,7 +13,7 @@ const ignoreRejection = () => {};
 
 /**
  * @typedef {{ kind: 'answered', returned: ScriptedReturn }
- *   | { kind: 'stopped', reason: 'unanswered' | 'wrong-type' | 'not-json' | 'breaks-schema' | 'check-out-of-stack', message: string }} ScriptedReturnResult
+ *   | { kind: 'stopped', reason: 'unanswered' | 'wrong-type' | 'not-json' | 'api-refuses-schema' | 'breaks-schema' | 'check-out-of-stack', message: string }} ScriptedReturnResult
  */
 
 /**
@@ -145,6 +145,10 @@ function checkScriptedReturn(value, schema, givesText, expected) {
   if (nonJson !== null) {
     const message = `${givesText} an object that holds ${nonJson.kind} at ${nonJson.path}, which JSON cannot carry. Give it JSON values only`;
     return { kind: 'stopped', reason: 'not-json', message };
+  }
+  if (schema.isApiRefused) {
+    const message = `${givesText} an object, and the API refuses a schema that holds anyOf, oneOf or allOf at its root, so on the runtime the agent of the call fails and agent() returns null. Move the keyword under a property, or give the call null`;
+    return { kind: 'stopped', reason: 'api-refuses-schema', message };
   }
   returned = JSON.parse(JSON.stringify(value));
   problem = findProblemWithinStack(schema, returned);

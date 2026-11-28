@@ -14,8 +14,9 @@
  *   `run` so that each agent() call it makes, and each call after an await of it, runs in that group.
  * @property {(name: string, message: string) => object} createRuntimeError
  * @property {(schema: object) => string | null} findSchemaRefusal Gives the refusal that compileSchema gives
- *   for a JSON copy of the schema, or null for a schema it takes, that has no JSON copy, or whose compile ran
- *   past a limit of the running Node, such as its stack.
+ *   for a JSON copy of the schema, a compile or a JSON copy that ran out of stack included, or null for a
+ *   schema it takes, that has no JSON copy, or whose compile ran past a limit of the running Node other than
+ *   its stack.
  */
 
 /**

@@ -30,6 +30,8 @@ const STAND_IN_NAMES = ['__wRg$loop', '__wRg$resolve', 'agent', 'args', 'budget'
 const SHORT_TIME_LIMIT_MS = 50;
 // On Node.js 24.22.1 the validator ran out of stack at 300 levels, and JSON.stringify kept going past 2,000.
 const DEEP_SCHEMA_DEPTH = 1000;
+// On Node.js 24.22.1 JSON.stringify ran out of stack at 3,000 levels.
+const STRINGIFY_OUT_OF_STACK_DEPTH = 10000;
 
 /**
  * @param {string} name
@@ -650,7 +652,7 @@ describe('the schema of a call', () => {
     assert.deepEqual(end.value, ['started', 'agent({schema}) received an unusable JSON Schema', 'started']);
   });
 
-  it('keeps no compile that ran out of stack, so a later call with the schema compiles it again', async (t) => {
+  it("throws the runtime's error for a compile that ran out of stack and keeps no such compile, so a later call with the schema compiles it again", async (t) => {
     const compile = t.mock.method(Ajv.prototype, 'compile');
     const body = [
       "const schema = { type: 'object', fooBar: 1 }",
@@ -663,7 +665,7 @@ describe('the schema of a call', () => {
     });
     const { end } = await simulateBody(body, { answerCall: () => ({}) });
 
-    assert.deepEqual(end.value, ['started', 'agent({schema}) received an invalid JSON Schema: strict mode: unknown keyword: "fooBar"']);
+    assert.deepEqual(end.value, ['agent({schema}) received an invalid JSON Schema: Maximum call stack size exceeded.', 'agent({schema}) received an invalid JSON Schema: strict mode: unknown keyword: "fooBar"']);
     assert.equal(compile.mock.callCount(), 2);
   });
 
@@ -686,19 +688,48 @@ describe('the schema of a call', () => {
     ].join('\n');
 
     compile.mock.mockImplementationOnce(() => {
-      throw new RangeError('Maximum call stack size exceeded');
+      throw new RangeError('Invalid string length');
     });
     await simulateBody(body, { answerCall });
     assert.deepEqual(problems, [null, { path: 'root', message: "must have required property 'a'" }, null, 'no schema', 'no schema']);
   });
 
-  it('checks only the root type of a schema nested deep enough to run the validator out of stack', async () => {
+  it("throws the runtime's error for a schema nested deep enough to run the validator out of stack, before the check of its root type", async () => {
     const body = [
       "let schema = { type: 'object' }",
       `for (let depth = 0; depth < ${DEEP_SCHEMA_DEPTH}; depth += 1) schema = { type: 'object', properties: { a: schema } }`,
-      "const describe = (call) => call.then(() => 'started', (error) => error.message.slice(0, 48))",
+      "const describe = (call) => call.then(() => 'started', (error) => error.message)",
       "return [await describe(agent('p', { schema })), await describe(agent('p', { schema: { type: 'array', properties: { a: schema } } }))]",
     ].join('\n');
+    const { end } = await simulateBody(body, { answerCall: () => ({}) });
+    const refusal = 'agent({schema}) received an invalid JSON Schema: Maximum call stack size exceeded.';
+
+    assert.deepEqual(end.value, [refusal, refusal]);
+  });
+
+  it("throws the runtime's error for a schema nested deep enough to run its JSON copy out of stack, and keeps no such refusal", async () => {
+    const body = [
+      "let schema = { type: 'object' }",
+      `for (let depth = 0; depth < ${STRINGIFY_OUT_OF_STACK_DEPTH}; depth += 1) schema = { type: 'object', properties: { a: schema } }`,
+      "const describe = (call) => call.then((value) => value, (error) => error.message)",
+      "return [await describe(agent('p', { schema })), await describe(agent('p', { schema })), await describe(agent('p', { schema: { type: 'object' } }))]",
+    ].join('\n');
+    const { end } = await simulateBody(body, { answerCall: () => ({}) });
+    const refusal = 'agent({schema}) received an invalid JSON Schema: Maximum call stack size exceeded.';
+
+    assert.deepEqual(end.value, [refusal, refusal, {}]);
+  });
+
+  it('checks only the root type of a schema whose compile throws a RangeError that is no stack overflow', async (t) => {
+    const compile = t.mock.method(Ajv.prototype, 'compile');
+    const body = [
+      "const describe = (call) => call.then(() => 'started', (error) => error.message.slice(0, 48))",
+      "return [await describe(agent('p', { schema: { type: 'object', required: ['a'] } })), await describe(agent('p', { schema: { type: 'array' } }))]",
+    ].join('\n');
+
+    compile.mock.mockImplementation(() => {
+      throw new RangeError('Invalid string length');
+    });
     const { end } = await simulateBody(body, { answerCall: () => ({}) });
 
     assert.deepEqual(end.value, ['started', 'agent({schema}) received an unusable JSON Schema']);

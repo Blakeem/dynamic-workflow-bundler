@@ -1,6 +1,6 @@
 {
   "measuredOn": "2.1.332",
-  "note": "What the Workflow runtime of Claude Code 2.1.332 gave on 2026-11-28 for schema-probe-1.js to schema-probe-4.js, launched with no args. Each case of schemas is one agent() call with that schema, and its outcome is the error agent() threw before any agent started, or that an agent started. Each case of returns is one StructuredOutput call that an agent made with that value, and its outcome is whether the runtime accepted it, with the text the tool answered for a rejected one. An agent whose output the runtime rejected 5 times made agent() throw the TelemetrySafeError of retryCap. The text of the case with engineText comes from the JavaScript engine of the runtime, and Node words it differently. The values of the extra keys reached the validator as strings, since the agent wrote them as tool call text. An agent that was told to send the number 5 for a string property sent the text 5, which the runtime accepted as the string \"5\", so that case measures the tool call and no rule of the schema.",
+  "note": "What the Workflow runtime of Claude Code 2.1.332 gave on 2026-11-28 for schema-probe-1.js to schema-probe-6.js, launched with no args. For a case with agentFailed, the agent of the call started, the API refused its request with that text, and agent() returned null. The number after tools in that text is the place of the tool in the request of that session. Each case of schemas is one agent() call with that schema, and its outcome is the error agent() threw before any agent started, or that an agent started. Each case of returns is one StructuredOutput call that an agent made with that value, and its outcome is whether the runtime accepted it, with the text the tool answered for a rejected one. An agent whose output the runtime rejected 5 times made agent() throw the TelemetrySafeError of retryCap. The text of the case with engineText comes from the JavaScript engine of the runtime, and Node words it differently. The values of the extra keys reached the validator as strings, since the agent wrote them as tool call text. An agent that was told to send the number 5 for a string property sent the text 5, which the runtime accepted as the string \"5\", so that case measures the tool call and no rule of the schema.",
   "retryCap": {
     "name": "TelemetrySafeError",
     "message": "agent({schema}): StructuredOutput retry cap (5) exceeded — 5 failed calls with no valid output — last StructuredOutput error: Output does not match required schema: /list/1: must be string"
@@ -873,6 +873,268 @@
         "type": "object",
         "properties": {
           "a": true
+        },
+        "required": [
+          "a"
+        ]
+      },
+      "outcome": {
+        "started": "with the schema"
+      }
+    },
+    {
+      "key": "self ref under properties",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "$ref": "#/properties/a"
+          }
+        },
+        "required": [
+          "a"
+        ]
+      },
+      "outcome": {
+        "threw": {
+          "name": "TelemetrySafeError",
+          "message": "agent({schema}) received an invalid JSON Schema: Maximum call stack size exceeded."
+        }
+      }
+    },
+    {
+      "key": "definitions loop under properties",
+      "schema": {
+        "type": "object",
+        "definitions": {
+          "x": {
+            "$ref": "#/definitions/y"
+          },
+          "y": {
+            "$ref": "#/definitions/x"
+          }
+        },
+        "properties": {
+          "a": {
+            "$ref": "#/definitions/x"
+          }
+        },
+        "required": [
+          "a"
+        ]
+      },
+      "outcome": {
+        "threw": {
+          "name": "TelemetrySafeError",
+          "message": "agent({schema}) received an invalid JSON Schema: Maximum call stack size exceeded."
+        }
+      }
+    },
+    {
+      "key": "root anyOf ref to root",
+      "schema": {
+        "type": "object",
+        "anyOf": [
+          {
+            "$ref": "#"
+          }
+        ]
+      },
+      "outcome": {
+        "started": "with the schema",
+        "returned": null,
+        "agentFailed": "API Error: 400 tools.15.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level"
+      }
+    },
+    {
+      "key": "root anyOf",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "a"
+            ]
+          }
+        ]
+      },
+      "outcome": {
+        "started": "with the schema",
+        "returned": null,
+        "agentFailed": "API Error: 400 tools.15.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level"
+      }
+    },
+    {
+      "key": "root oneOf",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "a"
+            ]
+          }
+        ]
+      },
+      "outcome": {
+        "started": "with the schema",
+        "returned": null,
+        "agentFailed": "API Error: 400 tools.15.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level"
+      }
+    },
+    {
+      "key": "root allOf",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "allOf": [
+          {
+            "required": [
+              "a"
+            ]
+          }
+        ]
+      },
+      "outcome": {
+        "started": "with the schema",
+        "returned": null,
+        "agentFailed": "API Error: 400 tools.15.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level"
+      }
+    },
+    {
+      "key": "root not",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "not": {
+          "required": [
+            "zzz"
+          ]
+        }
+      },
+      "outcome": {
+        "started": "with the schema"
+      }
+    },
+    {
+      "key": "root if then else",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "if": {
+          "required": [
+            "a"
+          ]
+        },
+        "then": {
+          "required": [
+            "a"
+          ]
+        },
+        "else": {
+          "required": [
+            "a"
+          ]
+        }
+      },
+      "outcome": {
+        "started": "with the schema"
+      }
+    },
+    {
+      "key": "root enum",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "enum": [
+          {
+            "a": "x"
+          }
+        ]
+      },
+      "outcome": {
+        "started": "with the schema"
+      }
+    },
+    {
+      "key": "root const",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "const": {
+          "a": "x"
+        }
+      },
+      "outcome": {
+        "started": "with the schema"
+      }
+    },
+    {
+      "key": "anyOf under a property",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         },
         "required": [
           "a"

@@ -448,11 +448,20 @@ describe(`schema-probe.measured.json, as Claude Code ${schemaProbe.measuredOn} r
     it(`gives the measured outcome for the schema case ${probe.key}`, async () => {
       const schemaSource = probe.schemaKind === 'function' ? "() => ({ type: 'object' })" : JSON.stringify(probe.schema);
       const script = await writeScript('workflow.js', `return await agent('p', { schema: ${schemaSource} });\n`);
-      // Each required key gets a string, which passes every schema of these cases.
+      // Each required key gets a string, which passes every schema of these cases apart from a root const or enum.
       const requiredKeys = probe.schema?.required ?? [];
-      const scriptedReturn = probe.outcome.started === 'with the schema' ? { checked: true, ...Object.fromEntries(requiredKeys.map((key) => [key, 'x'])) } : 'checked';
+      const makeObjectReturn = () => probe.schema.const ?? probe.schema.enum?.[0] ?? { checked: true, ...Object.fromEntries(requiredKeys.map((key) => [key, 'x'])) };
+      const scriptedReturn = probe.outcome.started === 'with the schema' ? makeObjectReturn() : 'checked';
       const trace = await simulateScript(script, { respond: { '': scriptedReturn } });
 
+      if (probe.outcome.agentFailed !== undefined) {
+        // On the runtime the API refused the request of the agent, so agent() gave the script null.
+        assert.equal(trace.end.kind, 'stopped');
+        assert.equal(trace.end.reason, 'api-refuses-schema');
+        assert.equal(trace.end.call, 0);
+        assert.deepEqual((await simulateScript(script, { respond: { '': probe.outcome.returned } })).end, { kind: 'returned', value: null });
+        return;
+      }
       if (probe.outcome.threw === undefined) {
         assert.deepEqual(trace.end, { kind: 'returned', value: scriptedReturn });
         return;
@@ -516,9 +525,22 @@ describe('a scripted return against the schema of its call', () => {
     }
   });
 
+  it('stops at a call that gets an object when its schema holds anyOf, oneOf or allOf at its root, which the script cannot catch', async () => {
+    const script = await writeScript('workflow.js', "try { return await agent('p', { label: 'review', schema: { type: 'object', anyOf: [{ $ref: '#' }] } }) } catch { return 'caught' }\n");
+    const trace = await simulateScript(script, { respond: { review: {} } });
+
+    assert.deepEqual(trace.end, {
+      kind: 'stopped',
+      reason: 'api-refuses-schema',
+      message: 'Key "review" of respond gives call 0 (label "review") an object, and the API refuses a schema that holds anyOf, oneOf or allOf at its root, so on the runtime the agent of the call fails and agent() returns null. Move the keyword under a property, or give the call null',
+      call: 0,
+    });
+    assert.ok(!Object.hasOwn(trace.calls[0], 'returned'));
+  });
+
   it('stops at a call whose check against the schema runs out of stack', async () => {
-    const script = await writeScript('workflow.js', "return await agent('p', { schema: { type: 'object', anyOf: [{ $ref: '#' }] } })\n");
-    const trace = await simulateScript(script, { respond: { '': {} } });
+    const script = await writeScript('workflow.js', "return await agent('p', { schema: { type: 'object', properties: { a: { anyOf: [{ $ref: '#/properties/a' }] } } } })\n");
+    const trace = await simulateScript(script, { respond: { '': { a: 1 } } });
 
     assert.deepEqual(trace.end, {
       kind: 'stopped',

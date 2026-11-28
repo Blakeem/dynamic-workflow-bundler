@@ -61,7 +61,7 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
 
 /**
  * @typedef {Exclude<import('./run-simulation.js').SimulationEnd, { kind: 'stopped' } | { kind: 'never-settles' }>
- *   | { kind: 'stopped', reason: 'unanswered' | 'wrong-type' | 'not-json' | 'breaks-schema' | 'check-out-of-stack' | 'call-limit', message: string, call: number }
+ *   | { kind: 'stopped', reason: 'unanswered' | 'wrong-type' | 'not-json' | 'api-refuses-schema' | 'breaks-schema' | 'check-out-of-stack' | 'call-limit', message: string, call: number }
  *   | { kind: 'stopped', reason: 'node-lacks-name' | 'never-settles', message: string }
  *   | { kind: 'refused', findings: Finding[] }} TraceEnd How the simulation ended. A `threw` end's `frames`
  *   are as runSimulation gives them. A stop's message has no closing period. `call` is the index of the call
@@ -101,19 +101,23 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  * agent() throws the runtime's error for a schema that holds a keyword JSON Schema draft-07 does not define,
  * with `$defs`, `deprecated` and `nullable` beside a `type` among the keywords taken beside the draft-07
  * keywords, a keyword whose value has the wrong form, a `$ref` that names no place in the schema, a `$schema`
- * other than draft-07, or a root `type` other than `'object'`. A `format` is taken and not checked. For a
- * `pattern` that is no regular expression, the text of the error differs from the runtime's, since the
- * JavaScript engine words it. A schema that is `false`, `0`, `''` or a function gives a call with no schema.
- * agent() checks a JSON copy of the schema, and a schema with no JSON copy gets only the check of its root
- * `type`. So does a call whose compile runs out of stack, such as for a schema nested a few hundred levels deep.
+ * other than draft-07, a root `type` other than `'object'`, or a compile that runs out of stack, such as for a
+ * `$ref` that leads back to itself with no key between under `properties`. Not measured: the depth at which a
+ * schema nested deep or a call from deep recursion runs the compile out of stack on the runtime. A `format` is
+ * taken and not checked. For a `pattern` that is no regular expression, the text of the error differs from the
+ * runtime's, since the JavaScript engine words it. A schema that is `false`, `0`, `''` or a function gives a
+ * call with no schema. agent() checks a JSON copy of the schema, and a schema with no JSON copy gets only the
+ * check of its root `type`, apart from a schema whose JSON copy runs out of stack, which agent() refuses as
+ * for a compile that runs out of stack.
  * A scripted return object for a call with a schema is checked against that schema as the runtime checks an
  * agent's output, and one that breaks it stops the simulation, since the runtime never gives the script such
- * an object. An object whose check against the schema runs out of stack also stops it, such as for a schema
- * whose `$ref` leads back to itself with no key between or an object nested too deep, since the simulator
- * cannot tell whether it passes. A key the schema does not list passes unless a keyword of the schema rules it out, such as
+ * an object. An object for a call whose schema holds `anyOf`, `oneOf` or `allOf` at its root also stops it,
+ * since on Claude Code 2.1.332 the API refuses such a schema and agent() returns null. An object whose check
+ * against the schema runs out of stack also stops it, such as for an `anyOf` under a property whose `$ref`
+ * names that property or an object nested too deep, since the simulator cannot tell whether it passes. A key
+ * the schema does not list passes unless a keyword of the schema rules it out, such as
  * `additionalProperties` set to `false` or to a schema the key's value breaks, and a `default` is not filled
- * in. A schema with no JSON copy, a schema with a truthy `$async`, or a schema whose compile ran out of stack
- * checks no return.
+ * in. A schema with no JSON copy or a schema with a truthy `$async` checks no return.
  * Not simulated: the check of `agentType` and `model` against the session, the cap of 5 rejected outputs of
  * one agent after which agent() throws on the runtime, and a budget that grows by a different count at each call.
  * The `stack` text of an error may name files and lines of the simulator on this machine, so a script that

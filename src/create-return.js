@@ -1,6 +1,8 @@
-import { CHECK_OUT_OF_STACK, CHECK_OUT_OF_STACK_CAUSE, compileSchema, findProblemWithinStack, ROOT_PATH } from './compile-schema.js';
+import { isDeepStrictEqual } from 'node:util';
+import { CHECK_OUT_OF_STACK, CHECK_OUT_OF_STACK_CAUSE, compileSchema, createOutOfStackCompile, findProblemWithinStack, ROOT_PATH } from './compile-schema.js';
 import { findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { isObject } from './is-object.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { UsageError } from './usage-error.js';
 
 /** The letter a string of `minLength` characters repeats. */
@@ -9,25 +11,32 @@ const STRING_LETTER = 'x';
 /**
  * @typedef {object} MakeContext
  * @property {Record<string, unknown>} root The schema that createReturn() got, which a `$ref` points into.
- * @property {Set<object>} making The object and array schemas whose smallest value is still being made.
+ * @property {Set<object>} making The object and array schemas whose smallest value is still being made, and
+ *   the object schemas of `values` that are still being filled, the root included.
  */
 
 /**
  * Makes the minimal return of a schema: the keys of `values`, and for each required key that `values` lacks
  * the smallest value of its schema. A key of `values` whose value is a plain object, under a key whose schema
- * is an object schema, gets the required keys it lacks too. A list in `values` is kept as given.
+ * is an object schema, gets the required keys it lacks too. At each `anyOf` or `oneOf` on the way to that
+ * object schema, the first schema of the list that agrees with the given object decides, else the first
+ * schema. A schema agrees unless a key of the given object breaks a `const` or an `enum` that the schema's own
+ * `properties` give that key. A list in `values` is kept as given.
+ * The root schema and the schema of each object that `values` gives count as being made while they are
+ * filled, so a `$ref` back to one of them gives null. A caller that needs an object there gives that key in `values`.
  * The result for a schema with a truthy `$async` is not checked, as the simulator checks no return against it.
  * @param {unknown} schema The schema of an agent() call, such as `call.opts.schema` in a respond function.
  * @param {unknown} [values] The keys that decide the path of a scenario.
  * @returns {Record<string, unknown>} A new JSON object, which shares no reference with `schema` or `values`.
- * @throws {UsageError} For a schema that is no plain object of JSON values, that agent() refuses or whose
- *   `type` is not `'object'`, for `values` that is no plain object of JSON values, for a result that
+ * @throws {UsageError} For a schema that is no plain object of JSON values, that agent() refuses, such as one
+ *   whose compile or JSON check runs out of stack, that holds `anyOf`, `oneOf` or `allOf` at its root or whose `type` is not
+ *   `'object'`, for `values` that is no plain object of JSON values, for a result that
  *   breaks the schema, such as for a `pattern` the rules do not read, and for a check of the result that runs
- *   past the stack of the running Node, such as for an `anyOf` whose `$ref` names its own schema or for deep
+ *   past the stack of the running Node, such as for an `anyOf` under a property whose `$ref` names that property or for deep
  *   `values` under a chain of `$ref` or `anyOf` schemas that leads back to an outer schema. A longer chain of
  *   `anyOf` schemas runs the check out of stack at a smaller depth.
- * @throws {RangeError} When the compile of the schema or the JSON check, copy or fill of `values` runs past the
- *   stack of the running Node, such as for a schema nested a few hundred levels deep or `values` nested a few thousand deep,
+ * @throws {RangeError} When the JSON check, copy or fill of `values` runs past the stack of the running Node,
+ *   such as for `values` nested a few thousand deep, for a RangeError of the compile that is no stack overflow,
  *   and for a `minLength` or a `minItems` above the length of a string or an array that the running Node can make.
  *   A smaller `minLength` or `minItems` whose value the heap cannot hold ends the process and throws nothing.
  */
@@ -37,9 +46,9 @@ export function createReturn(schema, values = {}) {
   let result = null;
   let problem = null;
 
-  checkJsonObject(schema, 'schema');
-  compiled = compileSchema(schema);
+  compiled = compileJsonSchema(schema);
   if (compiled.refusal !== null) throw new UsageError(`createReturn() takes a schema that agent() takes, and agent() refuses this one: ${compiled.refusal}`);
+  if (compiled.isApiRefused) throw new UsageError('createReturn() takes a schema with no anyOf, oneOf or allOf at its root, since the API refuses such a schema and agent() returns null for the call');
   if (schema.type !== 'object') throw new UsageError("createReturn() takes a schema whose type is 'object', as agent() does");
   checkJsonObject(values, 'values');
   givenValues = copyJson(values);
@@ -62,6 +71,23 @@ function describeRecovery(path, givenValues) {
 }
 
 /**
+ * agent() refuses a schema too deep for its JSON copy as for a compile that runs out of stack, and the JSON
+ * check of the schema runs out of stack at a depth where its JSON copy already does.
+ * @param {unknown} schema
+ * @returns {import('./compile-schema.js').CompiledSchema}
+ * @throws {UsageError} For a schema that is no plain object of JSON values.
+ */
+function compileJsonSchema(schema) {
+  try {
+    checkJsonObject(schema, 'schema');
+  } catch (error) {
+    if (!isStackOverflowError(error)) throw error;
+    return createOutOfStackCompile(schema);
+  }
+  return compileSchema(schema);
+}
+
+/**
  * @param {unknown} value
  * @param {string} name The parameter, as the message names it.
  * @returns {asserts value is Record<string, unknown>}
@@ -81,7 +107,7 @@ function checkJsonObject(value, name) {
  * @returns {unknown} The value, with the required keys each plain object lacks under an object schema.
  */
 function fillValue(schema, value, context) {
-  const objectSchema = isObject(value) ? readObjectSchema(schema, context.root) : null;
+  const objectSchema = isObject(value) ? readObjectSchema(schema, context.root, value) : null;
 
   return objectSchema === null ? value : fillObject(objectSchema, value, context);
 }
@@ -181,15 +207,86 @@ function makeNumber(schema, isInteger) {
 }
 
 /**
+ * Follows each local `$ref` to the schema it names, and each `anyOf` and `oneOf` to the first schema of its
+ * list that agrees with the given object, or to its first schema when none agrees.
  * @param {unknown} schema
  * @param {Record<string, unknown>} root
- * @returns {Record<string, unknown> | null} The schema that the rules for its type read, or null for another schema.
+ * @param {Record<string, unknown>} givenObject The plain object that `values` gives under the schema.
+ * @returns {Record<string, unknown> | null} The object schema that the rules for its type read, or null for
+ *   a schema with a `const` or an `enum` on the way, another schema, a `$ref` that names no place and a loop of them.
  */
-function readObjectSchema(schema, root) {
-  const decidingSchema = readDecidingSchema(schema, root);
-  const hasValueRule = decidingSchema !== null && (Object.hasOwn(decidingSchema, 'const') || Object.hasOwn(decidingSchema, 'enum'));
+function readObjectSchema(schema, root, givenObject) {
+  const followed = new Set();
+  let current = schema;
 
-  return decidingSchema !== null && !hasValueRule && readFirstType(decidingSchema) === 'object' ? decidingSchema : null;
+  while (isObject(current) && !followed.has(current)) {
+    if (Object.hasOwn(current, 'const') || Object.hasOwn(current, 'enum')) return null;
+    followed.add(current);
+    if (isLocalReference(current.$ref)) current = findPointedValue(root, current.$ref);
+    else if (Object.hasOwn(current, 'anyOf')) current = pickAgreeingSchema(current.anyOf, root, givenObject);
+    else if (Object.hasOwn(current, 'oneOf')) current = pickAgreeingSchema(current.oneOf, root, givenObject);
+    else return readFirstType(current) === 'object' ? current : null;
+  }
+  return null;
+}
+
+/**
+ * @param {unknown[]} list The schemas of an `anyOf` or a `oneOf`.
+ * @param {Record<string, unknown>} root
+ * @param {Record<string, unknown>} givenObject
+ * @returns {unknown} The first schema of the list that agrees with the given object, else the first schema.
+ */
+function pickAgreeingSchema(list, root, givenObject) {
+  const agreeingIndex = list.findIndex((listSchema) => isAgreeingSchema(followReferences(listSchema, root), givenObject));
+
+  return list[agreeingIndex === -1 ? 0 : agreeingIndex];
+}
+
+/**
+ * A schema agrees unless a key of the given object has a value that breaks the `const` or the `enum` that the
+ * schema's own `properties` give that key. A rule that the property schema reaches through a `$ref`, an
+ * `allOf` or an `anyOf` does not count.
+ * @param {unknown} schema A schema of an `anyOf` or a `oneOf`, read after its own local `$ref` chain.
+ * @param {Record<string, unknown>} givenObject
+ * @returns {boolean}
+ */
+function isAgreeingSchema(schema, givenObject) {
+  const properties = isObject(schema) && isObject(schema.properties) ? schema.properties : {};
+
+  return Object.keys(givenObject).every((key) => {
+    const keySchema = readKeySchema(properties, key);
+    const value = givenObject[key];
+
+    if (!isObject(keySchema)) return true;
+    if (Object.hasOwn(keySchema, 'const') && !isJsonEqual(value, keySchema.const)) return false;
+    return !Object.hasOwn(keySchema, 'enum') || keySchema.enum.some((option) => isJsonEqual(value, option));
+  });
+}
+
+/**
+ * @param {unknown} schema
+ * @param {Record<string, unknown>} root
+ * @returns {unknown} The schema at the end of the schema's chain of local `$ref`, or the schema itself.
+ */
+function followReferences(schema, root) {
+  const followed = new Set();
+  let current = schema;
+
+  while (isObject(current) && isLocalReference(current.$ref) && !followed.has(current)) {
+    followed.add(current);
+    current = findPointedValue(root, current.$ref);
+  }
+  return current;
+}
+
+/**
+ * @param {unknown} value A JSON copy, as the given object holds it.
+ * @param {unknown} schemaValue A JSON value of the schema.
+ * @returns {boolean} True when the two are equal as JSON, as the validator compares a `const` or an `enum`.
+ */
+function isJsonEqual(value, schemaValue) {
+  // The copy turns a -0 of the schema into 0, which the validator counts as equal to 0.
+  return isDeepStrictEqual(value, copyJson(schemaValue));
 }
 
 /**

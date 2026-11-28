@@ -2,9 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { promiseHooks } from 'node:v8';
 import { createContext, runInContext, Script } from 'node:vm';
 import { RESERVED_PREFIX } from './analyze-source.js';
-import { compileSchema, UNCHECKED_SCHEMA } from './compile-schema.js';
+import { COMPILE_OUT_OF_STACK_REFUSAL, compileSchema, createOutOfStackCompile, UNCHECKED_SCHEMA } from './compile-schema.js';
 import { SCRIPT_BODY_PREFIX, wrapScriptBody } from './compile-script.js';
 import { RUNTIME_GLOBAL_NAMES } from './contract.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { readMetaObject } from './meta-statement.js';
 import { PARSE_OPTIONS, parseSource } from './parse-source.js';
 import { installRuntimeGlobals } from './runtime-globals.js';
@@ -84,7 +85,7 @@ import { findPosition, readPositionText } from './source-position.js';
  * @property {import('./compile-schema.js').CompiledSchema | null} schema The compiled schema of the call, one
  *   the runtime takes, since agent() throws for every other schema before it calls `answerCall`. Null for a
  *   call with no schema. A schema with no JSON copy, with a truthy `$async`, or whose compile ran past a limit
- *   of the running Node, gets one that finds no problem in any value.
+ *   of the running Node other than its stack, gets one that finds no problem in any value.
  */
 
 /**
@@ -445,13 +446,15 @@ function createSimulation(answerCall) {
 }
 
 /**
- * Compiles each distinct schema of one simulation once. Not measured: the runtime compiles a JSON copy of
- * the schema too. When it does not, a key whose value is `undefined` or a `toJSON` gives another outcome there.
+ * Compiles each distinct schema of one simulation once, apart from a compile that ran out of stack. Not
+ * measured: the runtime compiles a JSON copy of the schema too. When it does not, a key whose value is
+ * `undefined` or a `toJSON` gives another outcome there.
  * @param {Map<string, import('./compile-schema.js').CompiledSchema>} compiledSchemas Keyed by the JSON text of each schema.
  * @param {object} schema A schema of the script's realm.
  * @returns {import('./compile-schema.js').CompiledSchema | null} Null for a schema with no JSON copy, such as
- *   one that holds a cycle, and for a compile that ran past a limit of the running Node, since the runtime's
- *   outcome for either was not measured.
+ *   one that holds a cycle, and for a compile that ran past another limit of the running Node than its stack,
+ *   since the runtime's outcome for either was not measured. A JSON copy that runs out of stack gives the
+ *   refusal of a compile that runs out of stack.
  */
 function findCompiledSchema(compiledSchemas, schema) {
   let schemaText;
@@ -460,19 +463,21 @@ function findCompiledSchema(compiledSchemas, schema) {
   // A getter or toJSON of the script may throw here, as JSON.stringify throws for a cycle or a BigInt.
   try {
     schemaText = JSON.stringify(schema);
-  } catch {
-    return null;
+  } catch (error) {
+    // A schema nested deep enough to run JSON.stringify out of stack runs the compile out of stack at a smaller depth.
+    return isStackOverflowError(error) ? createOutOfStackCompile(schema) : null;
   }
   if (schemaText === undefined) return null;
   compiled = compiledSchemas.get(schemaText) ?? null;
   if (compiled !== null) return compiled;
-  // A call from deep recursion may run out of stack here and not at a later call, so the RangeError is not kept.
   try {
     compiled = compileSchema(JSON.parse(schemaText));
   } catch (error) {
     if (error instanceof RangeError) return null;
     throw error;
   }
+  // A call from deep recursion may run out of stack here and not at a later call, so that refusal is not kept.
+  if (compiled.refusal === COMPILE_OUT_OF_STACK_REFUSAL) return compiled;
   compiledSchemas.set(schemaText, compiled);
   return compiled;
 }
