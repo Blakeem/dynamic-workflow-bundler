@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { OUTCOME_CASES } from './fixtures/outcome/cases.js';
+import { runCommand } from './support/run-command.js';
 
 /** @typedef {import('./fixtures/outcome/cases.js').OutcomeCase} OutcomeCase */
 
-const COMMAND = fileURLToPath(new URL('../bin/dwfb.js', import.meta.url));
 const INTERNAL_FAILURE = 'internal failure';
 const STACK_TRACE_LINE = /^\s+at /m;
 const FINDING_RULE = /^.*?:\d+:\d+ ([a-z]+(?:-[a-z]+)*) /;
@@ -53,7 +51,7 @@ async function checkCase(outcomeCase, context) {
   const { folder, failedFile, failure } = await writeCase(outcomeCase);
   if (failedFile !== null) return context.skip(`the platform cannot create the file ${failedFile} (${failure})`);
 
-  const { status, stdout, stderr } = spawnSync(process.execPath, [COMMAND, ...outcomeCase.args], { cwd: folder, encoding: 'utf8' });
+  const { status, stdout, stderr } = runCommand(outcomeCase.args, folder);
   const output = `${stdout}${stderr}`;
   const firstRule = FINDING_RULE.exec(stdout)?.[1] ?? null;
 

@@ -1,9 +1,8 @@
 import { buildCoverage } from './build-coverage.js';
 import { CONTRACT_RUNTIME_VERSION } from './contract.js';
-import { isObject } from './is-object.js';
 import { loadScenarios } from './load-scenarios.js';
+import { readScenariosOptions } from './read-scenarios-options.js';
 import { simulateFileScenario } from './simulate-file-scenario.js';
-import { UsageError } from './usage-error.js';
 import { checkScriptFile } from './validate.js';
 
 /** @typedef {import('./build-coverage.js').RoleCoverage} RoleCoverage */
@@ -12,9 +11,6 @@ import { checkScriptFile } from './validate.js';
 /** @typedef {import('./build-coverage.js').PhaseCoverage} PhaseCoverage */
 /** @typedef {import('./list-unread-scenarios.js').UnreadScenario} UnreadScenario */
 /** @typedef {import('./finding.js').Finding} Finding */
-
-// A misspelled key such as `scenario` would otherwise read as a missing scenarios file.
-const COVER_OPTION_KEYS = new Set(['script', 'scenarios']);
 
 /**
  * @typedef {object} CoverOptions
@@ -50,7 +46,7 @@ const COVER_OPTION_KEYS = new Set(['script', 'scenarios']);
  * @returns {Promise<CoverageResult>}
  */
 export async function cover(options = /** @type {CoverOptions} */ ({})) {
-  const { script, scenarios } = readOptions(options);
+  const { script, scenarios } = readScenariosOptions(options, 'cover()');
   const fileScenarios = await loadScenarios(scenarios);
   const { scriptPath, text, findings } = await checkScriptFile(script);
   const runs = [];
@@ -64,18 +60,4 @@ export async function cover(options = /** @type {CoverOptions} */ ({})) {
   const ok = coverage.unread.length === 0 && coverage.findings.length === 0;
 
   return { ok, script: scriptPath, runtime: CONTRACT_RUNTIME_VERSION, scenarioCount: runs.length, ...coverage };
-}
-
-/**
- * @param {unknown} options
- * @returns {CoverOptions}
- */
-function readOptions(options) {
-  if (!isObject(options)) throw new UsageError('cover() takes an options object');
-  const unknownKey = Object.keys(options).find((key) => !COVER_OPTION_KEYS.has(key));
-  if (unknownKey !== undefined) throw new UsageError(`cover() takes no option ${unknownKey}`);
-  const { script, scenarios } = options;
-  if (typeof script !== 'string' || script === '') throw new UsageError('cover() needs script, the path of a workflow script');
-  if (typeof scenarios !== 'string' || scenarios === '') throw new UsageError('cover() needs scenarios, the path of a scenarios file');
-  return { script, scenarios };
 }

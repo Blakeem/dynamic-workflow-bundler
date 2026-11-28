@@ -1,20 +1,16 @@
 import { buildSweep } from './build-sweep.js';
 import { CONTRACT_RUNTIME_VERSION } from './contract.js';
 import { findDeadCall } from './find-dead-call.js';
-import { isObject } from './is-object.js';
 import { listUnreadScenarios } from './list-unread-scenarios.js';
 import { loadScenarios } from './load-scenarios.js';
+import { readScenariosOptions } from './read-scenarios-options.js';
 import { readSweptRoles } from './read-swept-roles.js';
 import { simulateFileScenario } from './simulate-file-scenario.js';
-import { UsageError } from './usage-error.js';
 import { checkScriptFile } from './validate.js';
 
 /** @typedef {import('./build-sweep.js').RoleSweep} RoleSweep */
 /** @typedef {import('./list-unread-scenarios.js').UnreadScenario} UnreadScenario */
 /** @typedef {import('./finding.js').Finding} Finding */
-
-// A misspelled key such as `scenario` would otherwise read as a missing scenarios file.
-const SWEEP_OPTION_KEYS = new Set(['script', 'scenarios']);
 
 /**
  * @typedef {object} SweepOptions
@@ -47,7 +43,7 @@ const SWEEP_OPTION_KEYS = new Set(['script', 'scenarios']);
  * @returns {Promise<SweepResult>}
  */
 export async function sweep(options = /** @type {SweepOptions} */ ({})) {
-  const { script, scenarios } = readOptions(options);
+  const { script, scenarios } = readScenariosOptions(options, 'sweep()');
   const fileScenarios = await loadScenarios(scenarios);
   const { scriptPath, text, findings: contractFindings } = await checkScriptFile(script);
   const runs = [];
@@ -80,18 +76,4 @@ export async function sweep(options = /** @type {SweepOptions} */ ({})) {
   const { roles: roleSweeps, findings } = buildSweep({ file: scriptPath, sweptRoles, problems, runs, sweeps });
 
   return { ok: findings.length === 0, ...head, roles: roleSweeps, findings, unread };
-}
-
-/**
- * @param {unknown} options
- * @returns {SweepOptions}
- */
-function readOptions(options) {
-  if (!isObject(options)) throw new UsageError('sweep() takes an options object');
-  const unknownKey = Object.keys(options).find((key) => !SWEEP_OPTION_KEYS.has(key));
-  if (unknownKey !== undefined) throw new UsageError(`sweep() takes no option ${unknownKey}`);
-  const { script, scenarios } = options;
-  if (typeof script !== 'string' || script === '') throw new UsageError('sweep() needs script, the path of a workflow script');
-  if (typeof scenarios !== 'string' || scenarios === '') throw new UsageError('sweep() needs scenarios, the path of a scenarios file');
-  return { script, scenarios };
 }

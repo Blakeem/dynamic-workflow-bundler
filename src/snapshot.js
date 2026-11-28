@@ -1,12 +1,11 @@
 import { buildPromptSnapshot } from './build-prompt-snapshot.js';
 import { CONTRACT_RUNTIME_VERSION } from './contract.js';
-import { isObject } from './is-object.js';
 import { loadScenarios } from './load-scenarios.js';
 import { PARSE_OPTIONS, parseSource } from './parse-source.js';
 import { checkPromptBudgets } from './prompt-budget.js';
 import { readRoles } from './read-roles.js';
+import { readScenariosOptions } from './read-scenarios-options.js';
 import { simulateFileScenario } from './simulate-file-scenario.js';
-import { UsageError } from './usage-error.js';
 import { checkScriptFile } from './validate.js';
 
 /** @typedef {import('./build-prompt-snapshot.js').PromptVariant} PromptVariant */
@@ -14,8 +13,7 @@ import { checkScriptFile } from './validate.js';
 /** @typedef {import('./build-prompt-snapshot.js').PromptBudgetProblem} PromptBudgetProblem */
 /** @typedef {import('./list-unread-scenarios.js').UnreadScenario} UnreadScenario */
 
-// A misspelled key such as `scenario` would otherwise read as a missing scenarios file.
-const SNAPSHOT_OPTION_KEYS = new Set(['script', 'scenarios', 'promptBudgets']);
+const SNAPSHOT_EXTRA_KEYS = Object.freeze(['promptBudgets']);
 
 /**
  * @typedef {object} SnapshotOptions
@@ -66,12 +64,8 @@ export async function snapshot(options = /** @type {SnapshotOptions} */ ({})) {
  * @returns {{ script: string, scenarios: string, promptBudgets: Record<string, number> | null }}
  */
 function readOptions(options) {
-  if (!isObject(options)) throw new UsageError('snapshot() takes an options object');
-  const unknownKey = Object.keys(options).find((key) => !SNAPSHOT_OPTION_KEYS.has(key));
-  if (unknownKey !== undefined) throw new UsageError(`snapshot() takes no option ${unknownKey}`);
-  const { script, scenarios, promptBudgets } = options;
-  if (typeof script !== 'string' || script === '') throw new UsageError('snapshot() needs script, the path of a workflow script');
-  if (typeof scenarios !== 'string' || scenarios === '') throw new UsageError('snapshot() needs scenarios, the path of a scenarios file');
+  const { script, scenarios } = readScenariosOptions(options, 'snapshot()', SNAPSHOT_EXTRA_KEYS);
+  const { promptBudgets } = /** @type {SnapshotOptions} */ (options);
   return { script, scenarios, promptBudgets: promptBudgets === undefined ? null : readPromptBudgets(promptBudgets) };
 }
 

@@ -1,3 +1,4 @@
+import { isLineComment } from './directive-place.js';
 import { PARSE_OPTIONS, parseSource } from './parse-source.js';
 
 /**
@@ -23,8 +24,7 @@ const INCLUDE_COMMENT = /^\s*@include(?=\s|$)/;
  * @returns {boolean}
  */
 export function isIncludeComment(comment, text) {
-  // Acorn 8.19.0 reports a #! line at the start of the text as a Line comment.
-  return comment.type === 'Line' && text.startsWith('//', comment.start) && INCLUDE_COMMENT.test(comment.value);
+  return isLineComment(comment, text) && INCLUDE_COMMENT.test(comment.value);
 }
 
 /**

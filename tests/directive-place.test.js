@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { listLineComments, readCommentLine, readRoleLabelsByLine } from '../src/directive-place.js';
+import { isLineComment, listLineComments, readCommentLine, readRoleLabelsByLine } from '../src/directive-place.js';
 import { BYTE_ORDER_MARK } from '../src/normalize-source-text.js';
 import { parseSource, PARSE_OPTIONS } from '../src/parse-source.js';
 import { readRolePlaces } from '../src/read-roles.js';
@@ -16,6 +16,15 @@ function parseText(text) {
 
   return { program, comments };
 }
+
+describe('isLineComment', () => {
+  it('reads a line comment that starts with //, and no block comment or #! line', () => {
+    const text = "#!/usr/bin/env node\n/* block */\n// line\n";
+    const { comments } = parseText(text);
+
+    assert.deepEqual(comments.map((comment) => isLineComment(comment, text)), [false, false, true]);
+  });
+});
 
 describe('listLineComments', () => {
   it('keeps each line comment that starts with //, and drops a block comment and a #! line', () => {

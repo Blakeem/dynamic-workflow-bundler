@@ -4,13 +4,23 @@ import { findPosition } from './source-position.js';
 const LINE_END_REST = /^\r?$/;
 
 /**
+ * Whether a comment can be a directive: a line comment that starts with `//`.
+ * @param {import('acorn').Comment} comment
+ * @param {string} text The text the comment was parsed from.
+ * @returns {boolean}
+ */
+export function isLineComment(comment, text) {
+  // Acorn 8.19.0 reports a #! line at the start of the text as a Line comment.
+  return comment.type === 'Line' && text.startsWith('//', comment.start);
+}
+
+/**
  * @param {import('acorn').Comment[]} comments The comments acorn reported for a parse of the text, in source order.
  * @param {string} text The text that was parsed.
- * @returns {import('acorn').Comment[]} Each comment that a directive can be: a line comment that starts with `//`.
+ * @returns {import('acorn').Comment[]} Each comment that a directive can be, as isLineComment reads it.
  */
 export function listLineComments(comments, text) {
-  // Acorn 8.19.0 reports a #! line at the start of the script as a Line comment.
-  return comments.filter((comment) => comment.type === 'Line' && text.startsWith('//', comment.start));
+  return comments.filter((comment) => isLineComment(comment, text));
 }
 
 /**
