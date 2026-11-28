@@ -7,4 +7,5 @@ export { locate } from './locate.js';
 export { map } from './map.js';
 export { simulate } from './simulate.js';
 export { snapshot } from './snapshot.js';
+export { sweep } from './sweep.js';
 export { validate } from './validate.js';

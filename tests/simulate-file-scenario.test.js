@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { simulateFileScenario } from '../src/simulate-file-scenario.js';
-import { simulate } from '../src/simulate.js';
+import { simulate, simulateWithDeadCall } from '../src/simulate.js';
 import { UsageError } from '../src/usage-error.js';
 
 const folder = await mkdtemp(join(tmpdir(), 'dwfb-simulate-file-scenario-'));
 const script = join(folder, 'answer.js');
+const twoCallScript = join(folder, 'two-calls.js');
 await writeFile(script, "export const meta = { name: 'answer', description: 'd' };\nawait agent('Run.', { label: 'work' });\nreturn { status: 'done' };\n");
+await writeFile(twoCallScript, "export const meta = { name: 'two-calls', description: 'd' };\nawait agent('Run.', { label: 'work' });\nawait agent('Check.', { label: 'check' });\nreturn { status: 'done' };\n");
 after(async () => {
   await rm(folder, { recursive: true, force: true });
 });
@@ -46,5 +48,16 @@ describe('simulateFileScenario', () => {
     assert.ok(failure instanceof UsageError);
     assert.equal(failure.message, `The simulation of ${script} with the scenario "a\\u{000A}b" of answer.scenarios.js cannot run. ${simulateFailure.message}`);
     assert.equal(/** @type {Error} */ (failure.cause).message, simulateFailure.message);
+  });
+
+  it('resolves to the trace that simulateWithDeadCall() gives for a dead call, and names the dead call in a rejection', async () => {
+    const deadCall = { index: 0, label: 'work', prompt: 'Run.', opts: { label: 'work' }, group: null, phase: null, returned: 'ok' };
+    const scenario = { name: 'a', respond: { '': 'ok' } };
+    const throwing = { name: 'a', respond: () => { throw new Error('broken'); } };
+    const failure = await findRejection(simulateFileScenario(twoCallScript, { name: 'a', expect: 'returned', scenario: throwing }, 'answer.scenarios.js', deadCall));
+    const simulateFailure = await findRejection(simulateWithDeadCall({ script: twoCallScript, scenario: throwing }, 0));
+
+    assert.deepEqual(await simulateFileScenario(script, { name: 'a', expect: 'returned', scenario }, 'answer.scenarios.js', deadCall), await simulateWithDeadCall({ script, scenario }, 0));
+    assert.equal(failure.message, `The simulation of ${twoCallScript} with the scenario "a" of answer.scenarios.js and call 0 (label "work") dead cannot run. ${simulateFailure.message}`);
   });
 });

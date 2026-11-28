@@ -1,13 +1,12 @@
+import { listLineComments, readCommentLine, readRoleLabelsByLine } from './directive-place.js';
 import { normalizeDigits } from './normalize-digits.js';
-import { findPosition, readPositionText } from './source-position.js';
+import { readPositionText } from './source-position.js';
 import { listTreeNodes } from './syntax-tree.js';
 
 /** @typedef {import('./syntax-tree.js').SyntaxNode} SyntaxNode */
 
 const END_STATES_COMMENT = /^\s*@end-states(?=\s|$)/;
 const UNREACHED_COMMENT = /^\s*@unreached(?=\s|$)/;
-// Acorn ends a line comment before the CR of a CRLF, and also at U+2028 or U+2029, where code can follow.
-const LINE_END_REST = /^\r?$/;
 const END_STATES_MISPLACED_MESSAGE = 'The // @end-states comment is not alone on the line above a const that lists end states';
 const UNREACHED_MISPLACED_MESSAGE = 'The // @unreached comment is not alone on the line above a throw site or a label';
 const UNREACHED_NO_REASON_MESSAGE = 'The // @unreached comment gives no reason';
@@ -58,8 +57,7 @@ export function readCoverageDirectives(program, comments, text, throwSites, role
   const unreachedReasons = new Map();
   const roleMarks = new Map();
   const problems = [];
-  // Acorn 8.19.0 reports a #! line at the start of the script as a Line comment.
-  const lineComments = comments.filter((comment) => comment.type === 'Line' && text.startsWith('//', comment.start));
+  const lineComments = listLineComments(comments, text);
   const endStatesComments = lineComments.filter((comment) => END_STATES_COMMENT.test(comment.value));
   const unreachedComments = lineComments.filter((comment) => UNREACHED_COMMENT.test(comment.value));
   const { positionText, markLength } = readPositionText(text);
@@ -106,47 +104,6 @@ export function readCoverageDirectives(program, comments, text, throwSites, role
   }
 
   return { endStates, unreachedReasons, roleMarks, problems };
-}
-
-/**
- * @param {import('./read-roles.js').RolePlace[]} rolePlaces As readRolePlaces gives them.
- * @param {string} positionText As readPositionText gives it.
- * @param {number} markLength As readPositionText gives it.
- * @returns {Map<number, { role: string, valueOffset: number }[]>} By line, each `label` property whose key starts
- *   on it, with the labels of one role in source order.
- */
-function readRoleLabelsByLine(rolePlaces, positionText, markLength) {
-  const labelsByLine = new Map();
-
-  for (const { role, labels } of rolePlaces) {
-    for (const { keyOffset, valueOffset } of labels) {
-      const { line } = findPosition(positionText, Math.max(0, keyOffset - markLength));
-      if (!labelsByLine.has(line)) labelsByLine.set(line, []);
-      labelsByLine.get(line).push({ role, valueOffset });
-    }
-  }
-  return labelsByLine;
-}
-
-/**
- * Places a comment as readThrowSites places a throw site: at LF and at a lone CR, after a leading byte order mark.
- * @param {string} positionText As readPositionText gives it.
- * @param {import('acorn').Comment} comment
- * @param {number} markLength As readPositionText gives it.
- * @returns {{ line: number, isAlone: boolean, nextLine: { start: number, end: number } | null }} `nextLine`
- *   holds the offsets in `positionText` of the line below the comment, or null for a comment on the last line.
- */
-function readCommentLine(positionText, comment, markLength) {
-  const start = comment.start - markLength;
-  const end = comment.end - markLength;
-  const lineStart = positionText.lastIndexOf('\n', start - 1) + 1;
-  const lineBreak = positionText.indexOf('\n', end);
-  const lineEnd = lineBreak === -1 ? positionText.length : lineBreak;
-  const isAlone = positionText.slice(lineStart, start).trim() === '' && LINE_END_REST.test(positionText.slice(end, lineEnd));
-  const nextLineBreak = lineBreak === -1 ? -1 : positionText.indexOf('\n', lineBreak + 1);
-  const nextLine = lineBreak === -1 ? null : { start: lineBreak + 1, end: nextLineBreak === -1 ? positionText.length : nextLineBreak };
-
-  return { line: findPosition(positionText, start).line, isAlone, nextLine };
 }
 
 /**

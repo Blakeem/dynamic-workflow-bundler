@@ -138,6 +138,31 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  */
 export async function simulate(options = /** @type {{ script: string }} */ ({})) {
   const { script, scenario } = readOptions(options);
+
+  return simulateScenario(script, scenario, null);
+}
+
+/**
+ * Simulates as simulate() does, with the call of one index dead: it gets null and the scenario's respond is not
+ * asked for it. It is apart from simulate(), which the package exports, so a dead call is no option of the public
+ * interface.
+ * @param {{ script: string, scenario?: Scenario }} options As simulate() takes them.
+ * @param {number} deadCallIndex The index of the call that gets null in place of its scripted return.
+ * @returns {Promise<Trace>}
+ */
+export async function simulateWithDeadCall(options, deadCallIndex) {
+  const { script, scenario } = readOptions(options);
+
+  return simulateScenario(script, scenario, deadCallIndex);
+}
+
+/**
+ * @param {string} script
+ * @param {Scenario} scenario
+ * @param {number | null} deadCallIndex The index of the call that gets null in place of its scripted return, or null.
+ * @returns {Promise<Trace>}
+ */
+async function simulateScenario(script, scenario, deadCallIndex) {
   const { scriptPath, text, findings } = await checkScriptFile(script);
   const traceHead = { script: scriptPath, scenario: scenario.name ?? null, runtime: CONTRACT_RUNTIME_VERSION };
 
@@ -147,7 +172,7 @@ export async function simulate(options = /** @type {{ script: string }} */ ({}))
 
   if (lackedName !== null) return createTraceWithoutRun(traceHead, { kind: 'stopped', reason: 'node-lacks-name', message: formatLackedNameMessage(lackedName) });
 
-  const recorder = createCallRecorder(scenario.respond);
+  const recorder = createCallRecorder(scenario.respond, deadCallIndex);
   const result = await runSimulation(text, { args: scenario.args, budget: scenario.budget, answerCall: recorder.answerCall });
 
   if (recorder.respondFailure !== null) throw await createRespondFailure(recorder.respondFailure.call, recorder.respondFailure.error);
@@ -316,8 +341,9 @@ function createTraceWithoutRun(traceHead, end) {
  * SimulationStop and are recorded with no `returned` key. The stop ends the simulation only before the
  * script's promise settles.
  * @param {Respond | undefined} respond
+ * @param {number | null} deadCallIndex The index of the call that gets null in place of its scripted return, or null.
  */
-function createCallRecorder(respond) {
+function createCallRecorder(respond, deadCallIndex) {
   const recorder = {
     /** @type {TraceCall[]} The calls of the trace, in call order. */
     calls: [],
@@ -343,7 +369,7 @@ function createCallRecorder(respond) {
         throw error;
       }
       try {
-        outcome = findCallOutcome(respond, call, recorder.calls, agentCall.schema);
+        outcome = findCallOutcome(respond, call, recorder.calls, agentCall.schema, deadCallIndex);
       } catch (error) {
         recorder.respondFailure ??= { call, error };
         recorder.calls.push(call);
@@ -367,11 +393,14 @@ function createCallRecorder(respond) {
  * @param {Omit<TraceCall, 'returned'>} call
  * @param {TraceCall[]} earlierCalls The earlier calls of the trace.
  * @param {AgentCall['schema']} schema
+ * @param {number | null} deadCallIndex
  * @returns {import('./find-scripted-return.js').ScriptedReturnResult | { kind: 'stopped', reason: 'call-limit', message: string }}
- *   A stop for a call past the cap, which reads no respond, or the scripted return of the call.
+ *   A stop for a call past the cap, which reads no respond, an answered result with `returned` null for the dead
+ *   call, which reads no respond, or the scripted return of the call.
  */
-function findCallOutcome(respond, call, earlierCalls, schema) {
+function findCallOutcome(respond, call, earlierCalls, schema, deadCallIndex) {
   if (isPastCallLimit(call.index)) return { kind: 'stopped', reason: 'call-limit', message: formatCallLimitMessage(call) };
+  if (call.index === deadCallIndex) return { kind: 'answered', returned: null };
   return findScriptedReturn(respond, call, earlierCalls, schema);
 }
 

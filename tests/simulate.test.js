@@ -8,6 +8,7 @@ import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
 import { listMissingGlobalNames } from '../src/run-simulation.js';
+import { simulateWithDeadCall } from '../src/simulate.js';
 import { SCENARIOS } from './fixtures/simulate/scenarios.js';
 import { findSimulateFixture } from './support/find-simulate-fixture.js';
 import { writeSizedFile } from './support/write-sized-file.js';
@@ -565,5 +566,34 @@ describe('a scripted return against the schema of its call', () => {
 
     assert.deepEqual(first.end, { kind: 'returned', value: { b: 1 } });
     assert.deepEqual(second.end, { kind: 'returned', value: { a: 1 } });
+  });
+});
+
+describe('simulateWithDeadCall', () => {
+  const body = "const first = await agent('A', { label: 'review' })\nconst second = await agent('B', { label: 'review' })\nconst third = await agent('C', { label: 'fix' })\nreturn { first, second, third }\n";
+
+  it('gives the dead call null without asking respond, and counts it among the earlier calls and the uses of its key', async () => {
+    const script = await writeScript('dead-call.js', body);
+    const respond = { review: ['one', 'two'], fix: (call, earlierCalls) => JSON.stringify(earlierCalls.map(({ returned }) => returned)) };
+    const throwing = { review: ['one', 'two'], fix: () => { throw new Error('asked'); } };
+    const trace = await simulateWithDeadCall({ script, scenario: { respond } }, 0);
+
+    assert.deepEqual(trace.end, { kind: 'returned', value: { first: null, second: 'two', third: '[null,"two"]' } });
+    assert.deepEqual(trace.calls.map(({ index, returned }) => [index, returned]), [[0, null], [1, 'two'], [2, '[null,"two"]']]);
+    assert.deepEqual((await simulateWithDeadCall({ script, scenario: { respond: throwing } }, 2)).end, { kind: 'returned', value: { first: 'one', second: 'two', third: null } });
+  });
+
+  it('gives the trace of simulate() for an index no call reaches, and the stops of simulate() for every other call', async () => {
+    const script = await writeScript('dead-call-stops.js', body);
+    const scenario = { respond: { review: ['one'], fix: 'fixed' } };
+    const trace = await simulateWithDeadCall({ script, scenario }, 0);
+
+    assert.deepEqual(await simulateWithDeadCall({ script, scenario: { respond: { review: ['one', 'two'], fix: 'fixed' } } }, 99), await simulate({ script, scenario: { respond: { review: ['one', 'two'], fix: 'fixed' } } }));
+    assert.deepEqual(trace.end, { kind: 'stopped', reason: 'unanswered', message: 'The list of key "review" holds 1 scripted return, which earlier calls used up, so it has none for call 1 (label "review"). Add a scripted return to the list', call: 1 });
+  });
+
+  it('rejects options of another shape as simulate() does', async () => {
+    await assert.rejects(simulateWithDeadCall(/** @type {any} */ (null), 0), { name: 'UsageError', message: 'simulate() takes an options object' });
+    await assert.rejects(simulateWithDeadCall(/** @type {any} */ ({ script: 'a.js', scenarios: [] }), 0), { name: 'UsageError', message: 'simulate() takes no option scenarios' });
   });
 });

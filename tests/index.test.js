@@ -10,11 +10,12 @@ import { locate } from '../src/locate.js';
 import { map } from '../src/map.js';
 import { simulate } from '../src/simulate.js';
 import { snapshot } from '../src/snapshot.js';
+import { sweep } from '../src/sweep.js';
 import { validate } from '../src/validate.js';
 
 describe('package entry', () => {
-  it('exports build, cover, createReturn, inspect, loadConfig, locate, map, simulate, snapshot and validate and nothing else', () => {
-    assert.deepEqual(Object.keys(library), ['build', 'cover', 'createReturn', 'inspect', 'loadConfig', 'locate', 'map', 'simulate', 'snapshot', 'validate']);
+  it('exports build, cover, createReturn, inspect, loadConfig, locate, map, simulate, snapshot, sweep and validate and nothing else', () => {
+    assert.deepEqual(Object.keys(library), ['build', 'cover', 'createReturn', 'inspect', 'loadConfig', 'locate', 'map', 'simulate', 'snapshot', 'sweep', 'validate']);
     assert.equal(library.build, build);
     assert.equal(library.cover, cover);
     assert.equal(library.createReturn, createReturn);
@@ -24,6 +25,7 @@ describe('package entry', () => {
     assert.equal(library.map, map);
     assert.equal(library.simulate, simulate);
     assert.equal(library.snapshot, snapshot);
+    assert.equal(library.sweep, sweep);
     assert.equal(library.validate, validate);
   });
 });
