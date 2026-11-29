@@ -29,7 +29,7 @@ Options:
   --check           Write nothing, and report each built script that differs from its source.
   --no-banner       Leave out the banner line.
                     Such a build can replace a hand-written workflow script.
-  --no-validate     Skip the check of the built script against the runtime's contract.
+  --no-validate     Skip the check of the built script against the rules of the runtime and the API.
   --json            Print the result as one JSON object.
   --help            Print this help.
 `;

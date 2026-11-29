@@ -33,7 +33,7 @@ const BUILD_OPTION_KEYS = new Set(['entry', 'out', 'banner', 'write', 'check', '
  * @property {boolean} [write] Writes the built script. Defaults to true, and to false with `check`.
  * @property {boolean} [check] Writes nothing, and compares the built script with the file at `out`.
  *   Defaults to false.
- * @property {boolean} [validate] Checks the built script against the runtime's contract before any write or
+ * @property {boolean} [validate] Checks the built script against the contract before any write or
  *   comparison, and fails the build with each finding at the source line it comes from. Defaults to true.
  */
 
@@ -231,7 +231,7 @@ export function compileBuiltScript(script, metaEnd) {
 }
 
 /**
- * Checks a built script against the runtime's contract. The size finding names the entry, since no source
+ * Checks a built script against the contract. The size finding names the entry, since no source
  * line makes a script too large, and checkContract's own size finding would repeat it.
  * @param {string} script A built script of at most READ_BYTE_LIMIT bytes.
  * @param {number} scriptByteCount

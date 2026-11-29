@@ -1,4 +1,4 @@
-import { API_REFUSED_ROOT_KEYWORDS, RUNTIME_GLOBAL_NAMES, RUNTIME_INHERITED_GLOBAL_NAMES } from './contract.js';
+import { API_REFUSED_CONSEQUENCE, API_REFUSED_ROOT_KEYWORDS, RUNTIME_GLOBAL_NAMES, RUNTIME_INHERITED_GLOBAL_NAMES } from './contract.js';
 import { listFreeReferences } from './find-free-names.js';
 import { createFinding } from './finding.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
@@ -33,7 +33,7 @@ const META_KEY_RULES = Object.freeze({ name: 'meta-name-invalid', description: '
 const RUNTIME_GLOBALS = new Set([...RUNTIME_GLOBAL_NAMES, ...RUNTIME_INHERITED_GLOBAL_NAMES]);
 
 /**
- * Checks a workflow script's text against the contract of the runtime, and reads no disk.
+ * Checks a workflow script's text against the contract, and reads no disk.
  * After a syntax-error or source-too-deep finding it reports only script-too-large, since the parser gave no
  * syntax tree, or the tree walks overflowed on it.
  * @param {string} text The script's text as the runtime reads it.
@@ -338,7 +338,7 @@ function checkAgentSchemas(bodyProgram, isAgentCall, addFinding) {
   for (const schemaLiteral of schemaLiterals) {
     const keywordKey = findApiRefusedRootKey(schemaLiteral);
     if (keywordKey === null) continue;
-    addFinding('schema-api-refused', `The script passes agent() a schema that holds ${readKeyName(keywordKey)} at its root, which the API refuses, so on the runtime the agent of the call fails and agent() returns null`, keywordKey.start);
+    addFinding('schema-api-refused', `The script passes agent() a schema that holds ${readKeyName(keywordKey)} at its root, which the API refuses, ${API_REFUSED_CONSEQUENCE}`, keywordKey.start);
   }
 }
 

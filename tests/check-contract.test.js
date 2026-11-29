@@ -308,6 +308,12 @@ describe('checkContract on the schema of an agent() call', () => {
     assert.deepEqual(listBodyFindings(body), [placeSchemaFinding(body, 'anyOf'), placeSchemaFinding(body, 'oneOf')]);
   });
 
+  it('reports a schema literal that also breaks another rule of the schema, which agent() checks when the call runs', () => {
+    const body = "await agent('p', { schema: { type: 'object', properties: 1, anyOf: [{ required: ['a'] }] } })\n";
+
+    assert.deepEqual(listBodyFindings(body), [placeSchemaFinding(body, 'anyOf')]);
+  });
+
   it('reports no keyword whose value may be undefined or breaks the compile, and no root type the source shows is not object', () => {
     const bodies = [
       "await agent('p', { schema: { type: 'object', anyOf: undefined } })\n",

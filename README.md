@@ -13,7 +13,7 @@ is one long script, and two workflows cannot share code. This tool removes that 
 |---|---|---|
 | `dwfb build` | Build a workflow script from an entry, its parts, and the modules, text files and JSON files it imports, or every workflow of a config file. | available |
 | `dwfb locate` | Find the source file and line that a line of a built script comes from. | available |
-| `dwfb validate` | Report each rule of the Workflow runtime that a script breaks, before launch. | available |
+| `dwfb validate` | Report each rule of the Workflow runtime and the API that a script breaks, before launch. | available |
 | `dwfb simulate` | Run a script against scripted agent returns, with no model call. | available |
 | `dwfb inspect` | Show what each agent of a simulation received and returned. | available |
 | `dwfb map` | Draw a Mermaid graph of every path that the scenarios of a script reach, with its loops and end states. | available |
@@ -208,10 +208,10 @@ The rule gives no finding where the source does not show that the keyword reache
 - A schema that a function call, a member such as `args.schema`, a `let`, a parameter or an `import` gives.
 - A `schema` key or a keyword that a later spread or computed key may replace.
 - A keyword whose value is no array literal, since the value may be `undefined` or break the runtime's own check.
-- A literal whose root `type` the source shows is not `'object'`, since `agent()` throws for such a schema before any agent starts. That is a literal with no `type` key, spread or computed key. It is also a literal whose last `type` key has a value that the source shows is not the string `'object'`, such as another string, an array or an object, with no spread or computed key after it.
+- A literal whose root `type` the source shows is not `'object'`, since `agent()` throws for such a schema before any agent starts. That is a literal with no `type` key, spread or computed key. It is also a literal whose last `type` key has no spread or computed key after it and one of these values: a literal other than the string `'object'`, a template with no placeholder and a text other than `object`, an array, an object, a function or a class.
 - A keyword under a property, which the API takes.
 
-The rule reads the literal as the script writes it. So a key that the script deletes or changes before the call does not change the finding. The rule checks no other rule of the schema, which `agent()` checks when the call runs. [`dwfb simulate`](#dwfb-simulate) stops at a call whose schema the rule cannot read when a scenario gives the call an object.
+The rule reads the literal as the script writes it. So a key that the script deletes or changes before the call does not change the finding. The rule checks no other rule of the schema, which `agent()` checks when the call runs. So a schema that also breaks one of those rules gets the finding, although `agent()` throws for it and starts no agent. [`dwfb simulate`](#dwfb-simulate) stops at a call whose schema the rule cannot read when a scenario gives the call an object.
 
 ## dwfb simulate
 

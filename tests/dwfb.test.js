@@ -82,7 +82,7 @@ describe('dwfb', () => {
     assert.match(buildHelp.stdout, /^Usage: dwfb build \[<entry>\] \[--out <file>\]/);
     assert.match(buildHelp.stdout, /--config <path> {3}Read this config file in place of dwfb\.config\.js or dwfb\.config\.mjs\./);
     assert.match(buildHelp.stdout, /\n {2}--out <file> {6}Write the built script to this file\.\n {20}An existing file must be a built script\.\n/);
-    assert.match(buildHelp.stdout, /\n {2}--no-banner {7}Leave out the banner line\.\n {20}Such a build can replace a hand-written workflow script\.\n {2}--no-validate {5}Skip the check of the built script against the runtime's contract\.\n/);
+    assert.match(buildHelp.stdout, /\n {2}--no-banner {7}Leave out the banner line\.\n {20}Such a build can replace a hand-written workflow script\.\n {2}--no-validate {5}Skip the check of the built script against the rules of the runtime and the API\.\n/);
   });
 
   it('prints usage to stderr and exits 2 with no command, an unknown command or an unknown option', () => {

@@ -259,6 +259,11 @@ describe('createReturn errors', () => {
     assertUsageError({ type: ['object', 'null'] }, {}, "createReturn() takes a schema whose type is 'object', as agent() does");
   });
 
+  it("names the type before a root anyOf, as agent() checks the type first, for a schema whose type is not 'object'", () => {
+    assertUsageError({ anyOf: [{ required: ['a'] }] }, {}, "createReturn() takes a schema whose type is 'object', as agent() does");
+    assertUsageError({ type: 'string', anyOf: [{}] }, {}, "createReturn() takes a schema whose type is 'object', as agent() does");
+  });
+
   it('throws a UsageError for values that is no plain object of JSON values', () => {
     assertUsageError({ type: 'object' }, null, 'createReturn() takes values as a plain object');
     assertUsageError({ type: 'object' }, ['a'], 'createReturn() takes values as a plain object');

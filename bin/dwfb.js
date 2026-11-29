@@ -43,7 +43,7 @@ Commands:
                                    Run each scenario of a workflow script, then one scenario again per
                                    role with one call of the role dead, with no model call, and report
                                    each role whose death the script does not show.
-  validate [<script>...]           Report each rule of the runtime's contract that a workflow script
+  validate [<script>...]           Report each rule of the runtime and the API that a workflow script
                                    breaks.
 
 Options:

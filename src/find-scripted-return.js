@@ -1,6 +1,8 @@
 import { capitalize } from './capitalize.js';
 import { CHECK_OUT_OF_STACK, CHECK_OUT_OF_STACK_CAUSE, findProblemWithinStack } from './compile-schema.js';
+import { API_REFUSED_CONSEQUENCE } from './contract.js';
 import { describeKind, findNonJsonValue, isPlainObject } from './find-non-json-value.js';
+import { FIXES } from './finding.js';
 import { quoteText } from './format-hidden-characters.js';
 import { isObject } from './is-object.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
@@ -97,7 +99,7 @@ function checkScriptedReturn(value, schema, givesText, expected) {
   }
   if (isNestedTooDeep(value)) return stopTooDeep(givesText);
   if (schema.isApiRefused) {
-    const message = `${givesText} an object, and the API refuses a schema that holds anyOf, oneOf or allOf at its root, so on the runtime the agent of the call fails and agent() returns null. Move the keyword under a property, or give the call null`;
+    const message = `${givesText} an object, and the API refuses a schema that holds anyOf, oneOf or allOf at its root, ${API_REFUSED_CONSEQUENCE}. ${FIXES['schema-api-refused']}, or give the call null`;
     return { kind: 'stopped', reason: 'api-refuses-schema', message };
   }
   returned = JSON.parse(JSON.stringify(value));

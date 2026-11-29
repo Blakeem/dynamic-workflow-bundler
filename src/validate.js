@@ -25,7 +25,7 @@ const VALIDATE_OPTION_KEYS = new Set(['script']);
  */
 
 /**
- * Checks a workflow script file against the contract of the runtime, and writes and prints nothing.
+ * Checks a workflow script file against the contract, and writes and prints nothing.
  * A file larger than READ_BYTE_LIMIT gets the script-too-large finding alone, since a parse of a file
  * that large may exhaust Node's memory.
  * Rejects with a UsageError for options of another shape, and for a script that does not exist, that is not a

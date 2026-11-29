@@ -13,7 +13,7 @@ import { EXIT_FINDINGS, EXIT_SUCCESS, printCommandFailure, printResult, printUsa
 
 const VALIDATE_USAGE = `Usage: dwfb validate [<script>...] [options]
 
-Reports each rule of the Workflow runtime's contract that a workflow script breaks, as measured on
+Reports each rule of the Workflow runtime and the API that a workflow script breaks, as measured on
 Claude Code ${CONTRACT_RUNTIME_VERSION}. With no script, checks the out of every workflow of the config file
 that does not set validate: false.
 

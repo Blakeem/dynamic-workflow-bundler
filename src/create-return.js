@@ -48,8 +48,8 @@ export function createReturn(schema, values = {}) {
 
   compiled = compileJsonSchema(schema);
   if (compiled.refusal !== null) throw new UsageError(`createReturn() takes a schema that agent() takes, and agent() refuses this one: ${compiled.refusal}`);
-  if (compiled.isApiRefused) throw new UsageError('createReturn() takes a schema with no anyOf, oneOf or allOf at its root, since the API refuses such a schema and agent() returns null for the call');
   if (schema.type !== 'object') throw new UsageError("createReturn() takes a schema whose type is 'object', as agent() does");
+  if (compiled.isApiRefused) throw new UsageError('createReturn() takes a schema with no anyOf, oneOf or allOf at its root, since the API refuses such a schema and agent() returns null for the call');
   checkJsonObject(values, 'values');
   givenValues = copyJson(values);
 

@@ -21,6 +21,9 @@ export function isPastCallLimit(callIndex) {
 /** The API refuses the request of an agent whose schema holds one of these at its root, as measured on Claude Code 2.1.332. */
 export const API_REFUSED_ROOT_KEYWORDS = Object.freeze(['anyOf', 'oneOf', 'allOf']);
 
+/** What the API's refusal of a schema that holds one of API_REFUSED_ROOT_KEYWORDS at its root does on the runtime, as measured on Claude Code 2.1.332. */
+export const API_REFUSED_CONSEQUENCE = 'so on the runtime the agent of the call fails and agent() returns null';
+
 const RULE_IDS = [
   'script-too-large',
   'syntax-error',
