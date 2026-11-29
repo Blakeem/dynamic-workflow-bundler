@@ -5,6 +5,7 @@ export { inspect } from './inspect.js';
 export { loadConfig } from './load-config.js';
 export { locate } from './locate.js';
 export { map } from './map.js';
+export { probe } from './probe.js';
 export { simulate } from './simulate.js';
 export { snapshot } from './snapshot.js';
 export { sweep } from './sweep.js';

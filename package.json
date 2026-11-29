@@ -26,6 +26,7 @@
   },
   "files": [
     "bin",
+    "probes",
     "src",
     "README.md",
     "LICENSE"

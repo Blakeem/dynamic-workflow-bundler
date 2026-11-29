@@ -67,6 +67,9 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | dead agent | An agent that ended with no output, for which `agent()` returns `null`. |
 | dead call | The one call of a sweep simulation that gets `null` in place of its scripted return. |
 | sweep | One simulation per role of a script with one call of the role dead, which checks that the script shows the death as the directives of the role say. The sweep simulation is that simulation, and the scenario's own simulation is the one with no dead call. |
+| probe script | The workflow script that `dwfb probe` writes. It starts no agent and returns facts about the runtime that runs it. |
+| fact | One named observation of the runtime that a probe script returns, as a text. |
+| probe report | The object that a run of the probe script returns: its version and its facts. |
 | end text | The text a simulation ends with: the `status` of the object it returns, `''` for none, or `<name>: <message>` of the error it throws. It holds a `// @dead-agent-end` text when that text is part of it, compared as written. |
 | new log line | A log line of a sweep simulation that is left when each log line of the scenario's own simulation removes one equal line. |
 | minimal return | The object that `createReturn()` makes for a schema: the values the caller gives, and for each required key it lacks the smallest value of its schema. |
@@ -129,6 +132,8 @@ Add a row before a new concept gets a name in code.
   check on a path says in a comment which platform's rules it applies and who wrote the path.
 - Every fact about the runtime that the code relies on carries the Claude Code version it was measured on.
   The runtime is partly undocumented and changes between releases.
+- The probe script of `probes/` is kept as measured. A change of it needs a new run on the runtime and a new
+  measured file, and the script passes `dwfb validate`.
 
 ## Versions
 
