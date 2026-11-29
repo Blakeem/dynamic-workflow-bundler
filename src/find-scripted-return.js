@@ -3,6 +3,8 @@ import { CHECK_OUT_OF_STACK, CHECK_OUT_OF_STACK_CAUSE, findProblemWithinStack } 
 import { describeKind, findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { quoteText } from './format-hidden-characters.js';
 import { isObject } from './is-object.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
+import { isNestedTooDeep, NESTING_LIMIT_TEXT } from './nesting-limit.js';
 import { pickScriptedValue } from './pick-scripted-value.js';
 
 /** @typedef {import('./simulate.js').Respond} Respond */
@@ -72,6 +74,7 @@ export function findDecidingKey(keys, label) {
  */
 function checkScriptedReturn(value, schema, givesText, expected) {
   const isRecord = isObject(value) && isPlainObject(value);
+  let nonJson = null;
   let returned = null;
   let problem = null;
 
@@ -82,12 +85,17 @@ function checkScriptedReturn(value, schema, givesText, expected) {
     return { kind: 'stopped', reason: 'wrong-type', message };
   }
 
-  const nonJson = findNonJsonValue(value);
-
+  try {
+    nonJson = findNonJsonValue(value);
+  } catch (error) {
+    if (!isStackOverflowError(error)) throw error;
+    return stopTooDeep(givesText);
+  }
   if (nonJson !== null) {
     const message = `${givesText} an object that holds ${nonJson.kind} at ${nonJson.path}, which JSON cannot carry. Give it JSON values only`;
     return { kind: 'stopped', reason: 'not-json', message };
   }
+  if (isNestedTooDeep(value)) return stopTooDeep(givesText);
   if (schema.isApiRefused) {
     const message = `${givesText} an object, and the API refuses a schema that holds anyOf, oneOf or allOf at its root, so on the runtime the agent of the call fails and agent() returns null. Move the keyword under a property, or give the call null`;
     return { kind: 'stopped', reason: 'api-refuses-schema', message };
@@ -103,6 +111,14 @@ function checkScriptedReturn(value, schema, givesText, expected) {
     return { kind: 'stopped', reason: 'breaks-schema', message };
   }
   return { kind: 'answered', returned };
+}
+
+/**
+ * @param {string} givesText
+ * @returns {ScriptedReturnResult}
+ */
+function stopTooDeep(givesText) {
+  return { kind: 'stopped', reason: 'not-json', message: `${givesText} an object that nests ${NESTING_LIMIT_TEXT}. Nest it less deep` };
 }
 
 /**

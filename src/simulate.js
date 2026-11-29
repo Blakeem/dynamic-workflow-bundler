@@ -5,6 +5,7 @@ import { findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { findScriptedReturn, formatCallName } from './find-scripted-return.js';
 import { formatErrorCause } from './format-error-cause.js';
 import { isObject } from './is-object.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { PARSE_OPTIONS, parseSource } from './parse-source.js';
 import { convertToText, isBudgetCount, isBudgetTotal, listMissingGlobalNames, runSimulation, SimulationStop } from './run-simulation.js';
 import { UsageError } from './usage-error.js';
@@ -326,8 +327,16 @@ function isKeyedOrFunction(value) {
  * @param {unknown} args Not undefined.
  */
 function checkArgs(args) {
-  const nonJson = findNonJsonValue(args);
+  let nonJson = null;
 
+  try {
+    nonJson = findNonJsonValue(args);
+    // runSimulation copies the args with JSON.stringify, which on Node.js 24.22.1 runs out of stack at a smaller depth.
+    if (nonJson === null) JSON.stringify(args);
+  } catch (error) {
+    if (!isStackOverflowError(error)) throw error;
+    throw new UsageError('The scenario args nest deeper than the simulator can copy. Nest them less deep');
+  }
   if (nonJson === null) return;
   if (nonJson.path === '') throw new UsageError(`The scenario args are ${nonJson.kind}, which JSON cannot carry`);
   throw new UsageError(`The scenario args hold ${nonJson.kind} at ${nonJson.path}, which JSON cannot carry`);

@@ -1,5 +1,6 @@
 import { formatCount } from './format-count.js';
 import { quoteText } from './format-hidden-characters.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
 
 const ignoreRejection = () => {};
 
@@ -24,7 +25,8 @@ const ignoreRejection = () => {};
  * Picks the value that a scenario key gives one call or child call, and reads no disk.
  * For an object, the key that the rule finds decides, and a list gives its element at the count of earlier ones
  * that the key decided. A function, as the scenario key or as a key's value, is called with copies of the one it
- * answers and of the earlier ones, and what it returns is the value.
+ * answers and of the earlier ones, and what it returns is the value. When those copies run out of stack, the
+ * function gets no call and the scenario key gives no value.
  * Throws what such a function throws.
  * @template Answered
  * @param {Function | Record<string, unknown> | undefined} scripted The value of the scenario key.
@@ -35,7 +37,7 @@ const ignoreRejection = () => {};
  * @returns {PickedValue}
  */
 export function pickScriptedValue(scripted, answered, earlierAnswered, answeredName, rule) {
-  if (typeof scripted === 'function') return callScriptedFunction(scripted, `the ${rule.scenarioKey} function`, answered, earlierAnswered);
+  if (typeof scripted === 'function') return callScriptedFunction(scripted, `the ${rule.scenarioKey} function`, answered, earlierAnswered, answeredName, rule);
 
   const keys = Object.keys(scripted ?? {});
   const key = rule.findKey(keys, answered);
@@ -45,7 +47,7 @@ export function pickScriptedValue(scripted, answered, earlierAnswered, answeredN
   const keyValue = /** @type {Record<string, unknown>} */ (scripted)[key];
   const keyName = `key ${quoteText(key)}`;
 
-  if (typeof keyValue === 'function') return callScriptedFunction(keyValue, `the function of ${keyName}`, answered, earlierAnswered);
+  if (typeof keyValue === 'function') return callScriptedFunction(keyValue, `the function of ${keyName}`, answered, earlierAnswered, answeredName, rule);
   if (!Array.isArray(keyValue)) return { value: keyValue, source: `${keyName} of ${rule.scenarioKey}`, unansweredMessage: null };
 
   const useIndex = earlierAnswered.filter((earlier) => rule.findKey(keys, earlier) === key).length;
@@ -75,12 +77,25 @@ function formatListEndMessage(keyName, listLength, answeredName, rule) {
  * @param {string} source
  * @param {Answered} answered
  * @param {Answered[]} earlierAnswered
+ * @param {string} answeredName
+ * @param {PickRule<Answered>} rule
  * @returns {PickedValue}
  */
-function callScriptedFunction(scriptedFunction, source, answered, earlierAnswered) {
-  // Copies, so a function that changes what it gets changes no call or child call of the trace.
-  const value = scriptedFunction(structuredClone(answered), structuredClone(earlierAnswered));
+function callScriptedFunction(scriptedFunction, source, answered, earlierAnswered, answeredName, rule) {
+  let answeredCopy = null;
+  let earlierCopy = null;
+  let value;
 
+  // Copies, so a function that changes what it gets changes no call or child call of the trace.
+  try {
+    answeredCopy = structuredClone(answered);
+    earlierCopy = structuredClone(earlierAnswered);
+  } catch (error) {
+    if (!isStackOverflowError(error)) throw error;
+    const message = `The simulator cannot give ${source} copies of ${answeredName} and the ${rule.earlierAnsweredText}, since they nest deeper than it can copy, such as for options or args that the script nests deep. Nest them less deep`;
+    return { value: undefined, source, unansweredMessage: message };
+  }
+  value = scriptedFunction(answeredCopy, earlierCopy);
   // The wrong-type stop drops a promise, so its rejection must not reach the process as unhandled.
   if (value instanceof Promise) Promise.prototype.then.call(value, undefined, ignoreRejection);
   return { value, source, unansweredMessage: null };

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { compileSchema } from '../src/compile-schema.js';
 import { findDecidingKey, findScriptedReturn } from '../src/find-scripted-return.js';
+import { NESTING_LIMIT } from '../src/nesting-limit.js';
+import { nestValue, OUT_OF_STACK_DEPTH } from './support/nest-value.js';
 
 const OBJECT_SCHEMA = compileSchema({ type: 'object' });
 const VERDICT_SCHEMA = compileSchema({ type: 'object', properties: { verdict: { enum: ['pass', 'fail'] }, notes: { type: 'array', items: { type: 'string' } } }, required: ['verdict'] });
@@ -207,6 +209,34 @@ describe('a scripted return against the schema of its call', () => {
       message: 'Key "" of respond gives call 0 (label "a") an object, and the check of it against the schema runs out of stack, as for a schema whose $ref leads back to itself with no key between or an object nested too deep. Change the schema or nest the object less deep',
     }]);
     assert.throws(() => answerLabels({ '': {} }, ['a'], failing), { name: 'RangeError', message: 'Invalid array length' });
+  });
+
+  it('stops a call whose object nests past the nesting limit, or too deep for its JSON check, before the check of the schema, and throws any other error of that check', () => {
+    const throwing = { get a() { throw new TypeError('getter failed'); } };
+    const refused = compileSchema({ type: 'object', anyOf: [{ required: ['a'] }] });
+    const tooDeep = {
+      kind: 'stopped',
+      reason: 'not-json',
+      message: `Key "" of respond gives call 0 (label "a") an object that nests deeper than the ${NESTING_LIMIT} levels that the simulator can copy. Nest it less deep`,
+    };
+
+    assert.deepEqual(answerLabels({ '': nestValue(NESTING_LIMIT) }, ['a'], OBJECT_SCHEMA), [answered(nestValue(NESTING_LIMIT))]);
+    assert.deepEqual(answerLabels({ '': nestValue(NESTING_LIMIT + 1) }, ['a'], OBJECT_SCHEMA), [tooDeep]);
+    assert.deepEqual(answerLabels({ '': nestValue(OUT_OF_STACK_DEPTH) }, ['a'], OBJECT_SCHEMA), [tooDeep]);
+    assert.deepEqual(answerLabels({ '': nestValue(NESTING_LIMIT + 1) }, ['a'], refused), [tooDeep]);
+    assert.deepEqual(answerLabels({ '': nestValue(OUT_OF_STACK_DEPTH) }, ['a'], refused), [tooDeep]);
+    assert.throws(() => answerLabels({ '': throwing }, ['a'], OBJECT_SCHEMA), { name: 'TypeError', message: 'getter failed' });
+  });
+
+  it('calls a respond function at each call after a return at the nesting limit, and stops a call whose function cannot get copies of the earlier calls', () => {
+    const deepCall = { ...createCall(0, 'a'), opts: { label: 'a', extra: nestValue(OUT_OF_STACK_DEPTH) }, returned: { a: 1 } };
+
+    assert.deepEqual(answerLabels(() => nestValue(NESTING_LIMIT), ['a', 'b'], OBJECT_SCHEMA), [answered(nestValue(NESTING_LIMIT)), answered(nestValue(NESTING_LIMIT))]);
+    assert.deepEqual(findScriptedReturn(() => ({ a: 1 }), createCall(1, 'b'), [deepCall], OBJECT_SCHEMA), {
+      kind: 'stopped',
+      reason: 'unanswered',
+      message: 'The simulator cannot give the respond function copies of call 1 (label "b") and the earlier calls, since they nest deeper than it can copy, such as for options or args that the script nests deep. Nest them less deep',
+    });
   });
 
   for (const keyword of ['anyOf', 'oneOf', 'allOf']) {

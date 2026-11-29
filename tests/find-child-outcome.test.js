@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { findChildOutcome, findDecidingTargetKey, formatChildCallName } from '../src/find-child-outcome.js';
+import { NESTING_LIMIT } from '../src/nesting-limit.js';
+import { nestValue, OUT_OF_STACK_DEPTH } from './support/nest-value.js';
 
 const OUTCOME_FORM = '{ returns: <value> } or { throws: { name, message } }';
 const THROWS_FORM = '{ name, message }, where message is a string and name is a string of 1 or more characters or absent for Error';
@@ -179,6 +181,26 @@ describe('the form of a child outcome', () => {
     assert.deepEqual(answerTargets({ '': { returns: Number.NaN } }, ['docs']), [
       stopped('child-not-json', 'Key "" of children gives child call 0 (name "docs") returns that is the number NaN, which JSON cannot carry. Give it JSON values only'),
     ]);
+  });
+
+  it('stops a child call whose returns nests past the nesting limit, or too deep for its JSON check, and throws any other error of that check', () => {
+    const throwing = { get a() { throw new TypeError('getter failed'); } };
+    const tooDeep = stopped('child-not-json', `Key "" of children gives child call 0 (name "docs") returns that nests deeper than the ${NESTING_LIMIT} levels that the simulator can copy. Nest it less deep`);
+
+    assert.deepEqual(answerTargets({ '': { returns: nestValue(NESTING_LIMIT) } }, ['docs']), [returned(nestValue(NESTING_LIMIT))]);
+    assert.deepEqual(answerTargets({ '': { returns: nestValue(NESTING_LIMIT + 1) } }, ['docs']), [tooDeep]);
+    assert.deepEqual(answerTargets({ '': { returns: nestValue(OUT_OF_STACK_DEPTH) } }, ['docs']), [tooDeep]);
+    assert.throws(() => answerTargets({ '': { returns: throwing } }, ['docs']), { name: 'TypeError', message: 'getter failed' });
+  });
+
+  it('calls a children function at each child call after a returns at the nesting limit, and stops a child call whose function cannot get copies of the earlier child calls', () => {
+    const deepChildCall = { ...createChildCall(0, 'docs'), args: nestValue(OUT_OF_STACK_DEPTH), outcome: { kind: 'returned' } };
+
+    assert.deepEqual(answerTargets(() => ({ returns: nestValue(NESTING_LIMIT) }), ['docs', 'docs']), [returned(nestValue(NESTING_LIMIT)), returned(nestValue(NESTING_LIMIT))]);
+    assert.deepEqual(findChildOutcome(() => ({ returns: 1 }), createChildCall(1, 'docs'), [deepChildCall]), stopped(
+      'child-unanswered',
+      'The simulator cannot give the children function copies of child call 1 (name "docs") and the earlier child calls, since they nest deeper than it can copy, such as for options or args that the script nests deep. Nest them less deep',
+    ));
   });
 });
 

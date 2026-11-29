@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { pickScriptedValue } from '../src/pick-scripted-value.js';
+import { nestValue, OUT_OF_STACK_DEPTH } from './support/nest-value.js';
 
 /** @typedef {{ index: number, word: string }} Word */
 
@@ -71,6 +72,24 @@ describe('pickScriptedValue', () => {
     ]);
     assert.deepEqual(seen[1], [{ index: 1, word: 'changed' }, [{ index: 0, word: 'a' }]]);
     assert.equal(pickWords({ a: record }, ['a'])[0].source, 'the function of key "a"');
+  });
+
+  it('calls no function whose copies run out of stack, gives no value for it, and throws any other error of the copies', () => {
+    let callCount = 0;
+    const count = () => {
+      callCount += 1;
+      return 1;
+    };
+    const deepWord = { index: 0, word: 'a', extra: nestValue(OUT_OF_STACK_DEPTH) };
+
+    assert.deepEqual(pickScriptedValue({ a: count }, deepWord, [], 'word 0', RULE), {
+      value: undefined,
+      source: 'the function of key "a"',
+      unansweredMessage: 'The simulator cannot give the function of key "a" copies of word 0 and the earlier words, since they nest deeper than it can copy, such as for options or args that the script nests deep. Nest them less deep',
+    });
+    assert.equal(pickScriptedValue(count, { index: 1, word: 'b' }, [deepWord], 'word 1', RULE).value, undefined);
+    assert.equal(callCount, 0);
+    assert.throws(() => pickScriptedValue(count, { index: 0, word: 'a', extra: () => 1 }, [], 'word 0', RULE), { name: 'DataCloneError' });
   });
 
   it('keeps the rejection of a promise that a function gives from reaching the process as unhandled', async () => {

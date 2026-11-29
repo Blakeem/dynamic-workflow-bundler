@@ -6,15 +6,19 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { simulate, validate } from 'dynamic-workflow-bundler';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
+import { NESTING_LIMIT } from '../src/nesting-limit.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
 import { listMissingGlobalNames } from '../src/run-simulation.js';
 import { simulateWithDeadCall } from '../src/simulate.js';
 import { SCENARIOS } from './fixtures/simulate/scenarios.js';
 import { findSimulateFixture } from './support/find-simulate-fixture.js';
+import { nestValue, OUT_OF_STACK_DEPTH } from './support/nest-value.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
 const INVALID_SCHEMA_START = 'agent({schema}) received an invalid JSON Schema: ';
+// On Node.js 24.22.1 findNonJsonValue gets through these args and JSON.stringify runs out of stack in them.
+const ARGS_STRINGIFY_OUT_OF_STACK_DEPTH = 5000;
 const schemaProbe = JSON.parse(await readFile(new URL('./fixtures/runtime/schema-probe.measured.json', import.meta.url), 'utf8'));
 const CHILD_PROBE_FOLDER = new URL('./fixtures/runtime/child-probe/', import.meta.url);
 const childProbes = JSON.parse(await readFile(new URL('child-probes.measured.json', CHILD_PROBE_FOLDER), 'utf8'));
@@ -97,6 +101,8 @@ describe('simulate options', () => {
     await rejectScenario({ name: 7 }, 'The scenario name must be a string');
     await rejectScenario({ args: { list: [() => 1] } }, 'The scenario args hold a function at list[0], which JSON cannot carry');
     await rejectScenario({ args: 1n }, 'The scenario args are a BigInt, which JSON cannot carry');
+    await rejectScenario({ args: nestValue(OUT_OF_STACK_DEPTH) }, 'The scenario args nest deeper than the simulator can copy. Nest them less deep');
+    await rejectScenario({ args: nestValue(ARGS_STRINGIFY_OUT_OF_STACK_DEPTH) }, 'The scenario args nest deeper than the simulator can copy. Nest them less deep');
     await rejectScenario({ respond: ['x'] }, 'The scenario respond must be an object keyed by label prefix, or a function');
     await rejectScenario({ respond: 'x' }, 'The scenario respond must be an object keyed by label prefix, or a function');
     await rejectScenario({ respond: new Map([['review', 'pass']]) }, 'The scenario respond must be an object keyed by label prefix, or a function');
@@ -676,6 +682,18 @@ describe('a child call', () => {
     const trace = await simulateScript(await writeScript('child-cycle.js', body), { children: { '': { returns: 1 } } });
 
     assert.deepEqual([trace.end, trace.childCalls, trace.events], [{ kind: 'returned', value: 'TypeError: JSON.stringify cannot serialize cyclic structures. true' }, [], []]);
+  });
+
+  it('answers each call and child call after a value at the nesting limit, and stops at a value past it, which a try does not catch', async () => {
+    const body = "for (const label of ['a', 'b']) {\n  try { await agent('Plan', { label, schema: { type: 'object' } }) } catch { return 'caught' }\n  try { await workflow(label) } catch { return 'caught' }\n}\nreturn 'done'";
+    const script = await writeScript('nesting-limit.js', body);
+    const atLimit = await simulate({ script, scenario: { respond: () => nestValue(NESTING_LIMIT), children: () => ({ returns: nestValue(NESTING_LIMIT) }) } });
+    const pastLimitReturn = await simulate({ script, scenario: { respond: { '': nestValue(NESTING_LIMIT + 1) } } });
+    const pastLimitOutcome = await simulate({ script, scenario: { respond: { '': {} }, children: { '': { returns: nestValue(NESTING_LIMIT + 1) } } } });
+
+    assert.deepEqual([atLimit.end, atLimit.calls.length, atLimit.childCalls.length], [{ kind: 'returned', value: 'done' }, 2, 2]);
+    assert.deepEqual([pastLimitReturn.end.reason, pastLimitReturn.end.call], ['not-json', 0]);
+    assert.deepEqual([pastLimitOutcome.end.reason, pastLimitOutcome.end.childCall], ['child-not-json', 0]);
   });
 
   it('records the events of a script that logs, calls an agent and calls a child in the order it made them, and adds nothing to the budget', async () => {

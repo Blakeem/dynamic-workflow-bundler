@@ -2,6 +2,8 @@ import { capitalize } from './capitalize.js';
 import { describeKind, findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { quoteText } from './format-hidden-characters.js';
 import { isObject } from './is-object.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
+import { isNestedTooDeep, NESTING_LIMIT_TEXT } from './nesting-limit.js';
 import { pickScriptedValue } from './pick-scripted-value.js';
 
 /** @typedef {import('./simulate.js').Children} Children */
@@ -90,11 +92,17 @@ function checkChildOutcome(value, givesText) {
     return { kind: 'answered', outcome: { kind: 'threw', name: value.throws.name ?? DEFAULT_ERROR_NAME, message: value.throws.message } };
   }
   if (value.returns === undefined) return { kind: 'answered', outcome: { kind: 'returned' } };
-  nonJson = findNonJsonValue(value.returns);
+  try {
+    nonJson = findNonJsonValue(value.returns);
+  } catch (error) {
+    if (!isStackOverflowError(error)) throw error;
+    return stopTooDeep(givesText);
+  }
   if (nonJson !== null) {
     const place = nonJson.path === '' ? `that is ${nonJson.kind}` : `that holds ${nonJson.kind} at ${nonJson.path}`;
     return { kind: 'stopped', reason: 'child-not-json', message: `${givesText} returns ${place}, which JSON cannot carry. Give it JSON values only` };
   }
+  if (isNestedTooDeep(value.returns)) return stopTooDeep(givesText);
   return { kind: 'answered', outcome: { kind: 'returned', value: JSON.parse(JSON.stringify(value.returns)) } };
 }
 
@@ -120,6 +128,14 @@ function findThrowsProblem(throwsValue) {
  */
 function stopWrongType(message) {
   return { kind: 'stopped', reason: 'child-wrong-type', message };
+}
+
+/**
+ * @param {string} givesText
+ * @returns {ChildOutcomeResult}
+ */
+function stopTooDeep(givesText) {
+  return { kind: 'stopped', reason: 'child-not-json', message: `${givesText} returns that nests ${NESTING_LIMIT_TEXT}. Nest it less deep` };
 }
 
 /**
