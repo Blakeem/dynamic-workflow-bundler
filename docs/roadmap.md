@@ -26,7 +26,7 @@ Status is one of `planned`, `building` or `done`.
 | 0.0.3 | Prompt snapshot | `dwfb snapshot` | Keep one copy of each distinct prompt per role, so a diff shows which prompts an edit reached. Hold a prompt budget per role. | done |
 | 0.0.4 | Coverage | `dwfb cover` | List each role, throw site, declared end state and phase that no scenario reaches, and each phase that a scenario uses and `meta.phases` does not list. | done |
 
-## Version 0.0.5 to 0.0.9: new tools
+## Version 0.0.5 to 0.0.10: new tools
 
 | Version | Item | Command | Scope | Status |
 |---|---|---|---|---|
@@ -35,6 +35,7 @@ Status is one of `planned`, `building` or `done`.
 | 0.0.7 | Runtime probe | `dwfb probe` | Write a workflow script that returns facts about the installed runtime. Report each fact that differs from what this tool simulates. | done |
 | 0.0.8 | Child workflows | `dwfb simulate`, `dwfb inspect`, `dwfb sweep` | Simulate a `workflow()` call with the child outcome that the scenario scripts. Show each child call of a trace and one child call in full. Report a sweep simulation that makes a child call another way than the scenario's own simulation. | done |
 | 0.0.9 | Schema rule | `dwfb validate` | Report a schema of an `agent()` call that the script writes as an object literal with `anyOf`, `oneOf` or `allOf` at its root, which the API refuses. | done |
+| 0.0.10 | Stack limit findings | `dwfb validate`, `dwfb build`, `dwfb simulate` | Give a `source-too-deep` finding from the parser the same place on every run. Give that finding in place of a crash when the compile of a script runs out of stack. | done |
 
 ## Version 0.1.0: first release on npm
 
