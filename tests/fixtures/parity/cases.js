@@ -17,6 +17,10 @@
  * @returns {string} A main.js that imports and exports the expression as its default.
  */
 const formatMain = (imports, expression) => `${imports}\nexport default ${expression};\n`;
+/** A module whose array records what the other modules of a case run, since ES modules have no log(). */
+const LOG_MODULE = 'export const log = [];\n';
+/** A main.js that gives the `used` export of a.js and what the modules logged. */
+const USED_AND_LOG_MAIN = formatMain("import { log } from './log.js';\nimport { used } from './a.js';", '[used, log]');
 
 /** @type {ParityCase[]} */
 export const PARITY_CASES = [
@@ -89,4 +93,30 @@ export const PARITY_CASES = [
   { name: 'binding: export default expression reads later const', expected: 'equal', files: { 'a.js': 'export default () => later;\nconst later = 3;\n', 'main.js': formatMain("import f from './a.js';", 'f()') } },
   { name: 'binding: import same module twice', expected: 'equal', files: { 'a.js': 'let n = 0;\nexport const next = () => ++n;\n', 'main.js': formatMain("import { next } from './a.js';\nimport { next as again } from './a.js';", '[next(), again()]') } },
   { name: 'binding: class private and accessor exports', expected: 'equal', files: { 'a.js': 'export class C { #v = 2; get v() { return this.#v; } static of() { return new C(); } }\n', 'main.js': formatMain("import { C } from './a.js';", 'C.of().v') } },
+  { name: 'unused: initializer that calls a function', expected: 'equal', files: { 'log.js': LOG_MODULE, 'a.js': "import { log } from './log.js';\nexport const used = 1;\nexport const logged = log.push('logged');\n", 'main.js': USED_AND_LOG_MAIN } },
+  { name: 'unused: initializer that calls a function that throws', expected: 'equal', files: { 'a.js': "function fail() { throw new TypeError('fail'); }\nexport const used = 1;\nexport const failed = fail();\n", 'main.js': formatMain("import { used } from './a.js';", 'used') } },
+  { name: 'unused: class with a static block', expected: 'equal', files: { 'log.js': LOG_MODULE, 'a.js': "import { log } from './log.js';\nexport const used = 1;\nexport class WithBlock { static { log.push('static'); } }\n", 'main.js': USED_AND_LOG_MAIN } },
+  { name: 'unused: const with a pattern', expected: 'equal', files: { 'log.js': LOG_MODULE, 'a.js': "import { log } from './log.js';\nexport const used = 1;\nexport const { picked } = { get picked() { log.push('getter'); return 1; } };\n", 'main.js': USED_AND_LOG_MAIN } },
+  { name: 'unused: template literal that interpolates a call', expected: 'equal', files: { 'log.js': LOG_MODULE, 'a.js': "import { log } from './log.js';\nexport const used = 1;\nexport const fromCall = `${log.push('call')}`;\n", 'main.js': USED_AND_LOG_MAIN } },
+  {
+    name: 'unused: template literal that interpolates an imported name',
+    expected: 'equal',
+    files: {
+      'log.js': LOG_MODULE,
+      'tag.js': "import { log } from './log.js';\nexport const tag = { toString() { log.push('toString'); return 't'; } };\n",
+      'a.js': "import { tag } from './tag.js';\nexport const used = 1;\nexport const fromImport = `${tag}`;\n",
+      'main.js': USED_AND_LOG_MAIN,
+    },
+  },
+  { name: 'unused: helper that only an unused declaration reads', expected: 'equal', files: { 'log.js': LOG_MODULE, 'a.js': "import { log } from './log.js';\nfunction helper() { return log.push('helper'); }\nexport function dropped() { return helper(); }\nexport const used = 1;\n", 'main.js': USED_AND_LOG_MAIN } },
+  {
+    name: 'unused: two importers that name different exports of one module',
+    expected: 'equal',
+    files: {
+      'shared.js': "export const a = 'a';\nexport const b = 'b';\nexport const c = 'c';\n",
+      'b.js': "import { b } from './shared.js';\nexport const fromB = b;\n",
+      'main.js': formatMain("import { a } from './shared.js';\nimport { fromB } from './b.js';", '[a, fromB]'),
+    },
+  },
+  { name: 'unused: namespace import beside a named import', expected: 'equal', files: { 'a.js': 'export const a = 1;\nexport function b() {}\nexport default 3;\nconst local = 4;\nexport { local as listed };\n', 'main.js': formatMain("import { a } from './a.js';\nimport * as ns from './a.js';", '[a, Object.keys(ns)]') } },
 ];

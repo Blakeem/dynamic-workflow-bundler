@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
-import { RESERVED_PREFIX } from './analyze-source.js';
+import { removeStatement, RESERVED_PREFIX } from './analyze-source.js';
 import { BANNER_END, BANNER_START } from './banner.js';
 import { findLineOrigin } from './expand-parts.js';
+import { findUnusedDeclarations } from './find-unused-declarations.js';
 import { countLineBreaks, findPosition } from './source-position.js';
 
 /** @typedef {import('./analyze-source.js').Edit} Edit */
 /** @typedef {import('./analyze-source.js').ExportRecord} ExportRecord */
+/** @typedef {import('./find-unused-declarations.js').TopLevelStatement} TopLevelStatement */
 /** @typedef {import('./load-sources.js').Dependency} Dependency */
 /** @typedef {import('./load-sources.js').LoadedSource} LoadedSource */
 
@@ -70,7 +72,8 @@ const TEMPLATE_ESCAPES = Object.freeze({ '\\': '\\\\', '`': '\\`', '${': '\\${',
 /**
  * Writes the built script: the entry's meta statement, the banner line, one constant per text file and
  * JSON file, one scope per module and the rest of the entry. Every source line keeps its order and line count.
- * Each scope wraps the form `const <name> = (() => { ...; return { ... }; })();` in a freeze. A probe
+ * Each unused declaration of a module, with the comments directly above it, leaves its lines blank apart
+ * from one `;`, and its name leaves the scope's object. Each scope wraps the form `const <name> = (() => { ...; return { ... }; })();` in a freeze. A probe
  * under Claude Code 2.1.332 ran that form with class fields, runtime globals and shared module state.
  * The scope's object takes the `Symbol.toStringTag` of an ES module namespace. The freeze makes a namespace
  * import frozen, where an ES module namespace is sealed with writable members. A write to a member throws
@@ -83,6 +86,7 @@ const TEMPLATE_ESCAPES = Object.freeze({ '\\': '\\\\', '`': '\\`', '${': '\\${',
  */
 export function joinModules({ entry, sources, bannerPath }) {
   const sourceNames = new Map(sources.map((source) => [source.file, nameSource(source.path)]));
+  const unusedDeclarations = findUnusedDeclarations([entry, ...sources]);
   const entryText = applyEdits(entry.text, entry.analysis.edits);
   const metaLastLine = countLineBreaks(entry.text.slice(0, entry.analysis.metaEnd)) + 1;
   const splitOffset = findOffsetAfterLine(entryText, metaLastLine);
@@ -101,7 +105,7 @@ export function joinModules({ entry, sources, bannerPath }) {
   }
   for (const source of sources.filter((each) => each.kind === 'text')) pieces.push(...formatTextFile(source, sourceNames));
   for (const source of sources.filter((each) => each.kind === 'json')) pieces.push(...formatJsonFile(source, sourceNames));
-  for (const source of sources.filter((each) => each.kind === 'module')) pieces.push(...formatScope(source, sourceNames));
+  for (const source of sources.filter((each) => each.kind === 'module')) pieces.push(...formatScope(source, sourceNames, unusedDeclarations.get(source.file)));
   if (entryBindings !== '') pieces.push(createAddedPiece(`${entryBindings}\n`, entry.file));
   pieces.push({ text: entryText.slice(splitOffset), findOrigin: (line) => findEntryOrigin(metaLastLine + line), mapping: { ...entryMapping, offset: splitOffset } });
   const scriptLines = mapScriptLines(pieces);
@@ -259,18 +263,37 @@ function formatTemplateConstant(source, before, after) {
 /**
  * @param {JoinedSource} module
  * @param {Map<string, string>} sourceNames
+ * @param {TopLevelStatement[]} unusedDeclarations The module's unused declarations, in source order.
  * @returns {ScriptPiece[]}
  */
-function formatScope(module, sourceNames) {
+function formatScope(module, sourceNames, unusedDeclarations) {
   const bindings = formatBindings(module.dependencies, sourceNames);
-  const body = applyEdits(module.text, module.analysis.edits);
+  const unusedNames = new Set(unusedDeclarations.flatMap((declaration) => declaration.names));
+  const edits = listScopeEdits(module, unusedDeclarations);
+  const body = applyEdits(module.text, edits);
   const closedBody = body === '' || body.endsWith('\n') ? body : `${body}\n`;
-  const exportNames = formatExports(module.analysis.exports);
+  const exportNames = formatExports(module.analysis.exports.filter((exportRecord) => !unusedNames.has(exportRecord.local)));
   // The freeze and the tag sit outside the scope, so a module that declares its own Object or Symbol cannot reach them.
   const opening = `// ${formatCommentText(module.path)}\nconst ${sourceNames.get(module.file)} = Object.freeze(Object.defineProperty((() => {${bindings === '' ? '' : ` ${bindings}`}\n`;
   const closing = `return { __proto__: null${exportNames === '' ? '' : `, ${exportNames}`} }; })(), Symbol.toStringTag, { value: 'Module' }));\n`;
 
-  return [createAddedPiece(opening, module.file), createSourcePiece(closedBody, module, module.analysis.edits), createAddedPiece(closing, module.file)];
+  return [createAddedPiece(opening, module.file), createSourcePiece(closedBody, module, edits), createAddedPiece(closing, module.file)];
+}
+
+/**
+ * Puts the removal of each unused declaration in place of the module's edits inside it, such as the removal
+ * of its `export ` prefix.
+ * @param {JoinedSource} module
+ * @param {TopLevelStatement[]} unusedDeclarations In source order.
+ * @returns {Edit[]} In source order, with no overlap.
+ */
+function listScopeEdits(module, unusedDeclarations) {
+  const removals = unusedDeclarations.map((declaration) => removeStatement(declaration.start, declaration.end, module.text));
+  // A zero-width edit at a removal's start closes the default export before it, so it stays, and the stable sort keeps it ahead of the removal.
+  const isInsideRemoval = (edit) => unusedDeclarations.some((declaration) => declaration.start < edit.end && declaration.start <= edit.start && edit.end <= declaration.end);
+  const keptEdits = module.analysis.edits.filter((edit) => !isInsideRemoval(edit));
+
+  return [...keptEdits, ...removals].sort((first, second) => first.start - second.start);
 }
 
 /**

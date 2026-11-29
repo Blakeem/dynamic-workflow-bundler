@@ -171,13 +171,21 @@ export function listLexicalNames(statements) {
 }
 
 /**
+ * @param {SyntaxNode} statement
+ * @returns {SyntaxNode} The declaration or expression an export statement holds, or the statement itself.
+ */
+export function readDeclaration(statement) {
+  return EXPORT_DECLARATION_TYPES.has(statement.type) && statement.declaration ? statement.declaration : statement;
+}
+
+/**
  * Lists the names that a file's top-level statements bind, including imported names and the names of
  * exported declarations.
  * @param {SyntaxNode[]} statements
  * @returns {string[]}
  */
 export function listTopLevelNames(statements) {
-  const declarations = statements.map((statement) => (EXPORT_DECLARATION_TYPES.has(statement.type) && statement.declaration ? statement.declaration : statement));
+  const declarations = statements.map(readDeclaration);
   const importedNames = statements
     .filter((statement) => statement.type === 'ImportDeclaration')
     .flatMap((statement) => statement.specifiers.map((specifierNode) => specifierNode.local.name));

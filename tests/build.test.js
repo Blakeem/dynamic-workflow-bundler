@@ -5,7 +5,7 @@ import { join, parse as parsePath, relative, sep } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'acorn';
-import { build } from 'dynamic-workflow-bundler';
+import { build, cover, sweep } from 'dynamic-workflow-bundler';
 import { BANNER_END, BANNER_START } from '../src/banner.js';
 import { compileBuiltScript, placeContractFinding } from '../src/build.js';
 import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
@@ -890,6 +890,141 @@ describe('build output and usage errors', () => {
   });
 });
 
+describe('build of unused declarations', () => {
+  /**
+   * @param {Record<string, string>} files The files by name, with an `entry.js` whose meta statement the build adds.
+   * @returns {Promise<{ folder: string, result: import('../src/build.js').BuildResult }>}
+   */
+  async function buildFiles(files) {
+    const folder = await makeTemporaryFolder();
+    for (const [name, text] of Object.entries(files)) {
+      await writeFile(join(folder, name), name === 'entry.js' ? `export const meta = { name: 'p', description: 'd' };\n${text}` : text);
+    }
+    const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), banner: false, write: false });
+    assert.deepEqual(result.findings, []);
+    return { folder, result };
+  }
+
+  it('leaves out each unused declaration and its key in every module, also one that only another module imports, and keeps each line', async () => {
+    const { result } = await buildFiles({
+      'entry.js': "import { useX } from './m2.js';\nreturn useX();\n",
+      'm2.js': "import { x } from './m.js';\nexport const useX = () => x;\nexport function unusedInM2() {}\n",
+      'm.js': "export const x = 1;\nexport function y() { throw new Error('y'); }\n",
+    });
+    const lines = result.script.split('\n');
+
+    assert.equal(result.script.includes('function y'), false);
+    assert.equal(result.script.includes('unusedInM2'), false);
+    assert.equal(lines.filter((line) => line.startsWith('return { __proto__: null')).map((line) => line.slice(0, line.indexOf(' };'))).join(' | '), 'return { __proto__: null, x | return { __proto__: null, useX');
+    // The meta statement, two scopes of 2 + 2 + 1 and 2 + 3 + 1 lines, the entry's bindings line and the rest of the entry.
+    assert.equal(lines.length, 1 + 5 + 6 + 1 + 3);
+    assert.equal((await runBuiltScript(result.script, {})).value, 1);
+  });
+
+  it('leaves out an unused default export of an expression, with or without its semicolon, and of an anonymous function', async () => {
+    const { result } = await buildFiles({
+      'entry.js': "import { a } from './a.js';\nimport { b } from './b.js';\nimport { c } from './c.js';\nreturn [a, b, c];\n",
+      'a.js': 'export default { a: 1 }\nexport const a = 1;\n',
+      'b.js': 'export default [\n  2,\n];\nexport const b = 2;\n',
+      'c.js': 'export default function () { return 3; }\n(0);\nexport const c = 3;\n',
+    });
+    const lines = result.script.split('\n');
+    const readBody = (path, count) => lines.slice(lines.indexOf(`// ${path}`) + 2, lines.indexOf(`// ${path}`) + 2 + count);
+
+    assert.equal(result.script.includes('__dwfb_default'), false);
+    assert.deepEqual(readBody('a.js', 2), [';', 'const a = 1;']);
+    assert.deepEqual(readBody('b.js', 4), ['', '', ';', 'const b = 2;']);
+    assert.deepEqual(readBody('c.js', 3), [';', '(0);', 'const c = 3;']);
+    assert.deepEqual((await runBuiltScript(result.script, {})).value, [1, 2, 3]);
+  });
+
+  it('keeps the closer of an anonymous default export that an unused declaration follows on its line, and drops it with an unused one', async () => {
+    const { result } = await buildFiles({
+      'entry.js': "import K from './k.js';\nimport make from './f.js';\nimport { d } from './d.js';\nreturn [new K().v, make(), d];\n",
+      'k.js': 'export default class { v = 1; }function other() {}\n',
+      'f.js': 'export default function () { return 2; }function other() {}\n',
+      'd.js': 'export default function () {}function other() {}\nexport const d = 3;\n',
+    });
+    const lines = result.script.split('\n');
+    const readBody = (path, count) => lines.slice(lines.indexOf(`// ${path}`) + 2, lines.indexOf(`// ${path}`) + 2 + count);
+
+    assert.deepEqual(readBody('k.js', 1), ['const __dwfb_default = { default: class { v = 1; } }.default;;']);
+    assert.deepEqual(readBody('f.js', 1), ['const __dwfb_default = { default: function () { return 2; } }.default;;']);
+    assert.deepEqual(readBody('d.js', 2), [';;', 'const d = 3;']);
+    assert.deepEqual((await runBuiltScript(result.script, {})).value, [1, 2, 3]);
+  });
+
+  it('keeps each statement that may have an effect, with its key, though no import names it', async () => {
+    const keptLines = [
+      'function fail() { throw new Error(\'fail\'); }',
+      "const logged = log('logged');",
+      'const failed = fail();',
+      "const started = agent('p', { label: 'early' });",
+      "class WithBlock { static { log('static'); } }",
+      'const fromArgs = args;',
+      'const { fromPattern } = { fromPattern: 1 };',
+      'const fromCall = `${String(1)}`;',
+      'const fromImport = `${tag}`;',
+    ];
+    const { result } = await buildFiles({
+      'entry.js': "import { used } from './m.js';\nreturn used;\n",
+      'm.js': `import { tag } from './tag.js';\nexport const used = 1;\n${keptLines.map((line) => (line.startsWith('function') ? line : `export ${line}`)).join('\n')}\n`,
+      'tag.js': "export const tag = 't';\n",
+    });
+    const lines = result.script.split('\n');
+
+    for (const line of keptLines) assert.ok(lines.includes(line), line);
+    assert.ok(lines.some((line) => line.startsWith('return { __proto__: null, WithBlock, failed, fromArgs, fromCall, fromImport, fromPattern, logged, started, used }; ')));
+  });
+
+  it('lists a text file and a JSON file that only an unused declaration reads, and keeps their constants', async () => {
+    const { result } = await buildFiles({
+      'entry.js': "import { used } from './m.js';\nreturn used();\n",
+      'm.js': "import prompt from './p.md';\nimport limits from './l.json';\nexport function used() { return 1; }\nexport function other() { return [prompt, limits]; }\n",
+      'p.md': 'Review this.\n',
+      'l.json': '{ "n": 1 }\n',
+    });
+
+    assert.deepEqual(result.sources.map((file) => parsePath(file).base), ['entry.js', 'm.js', 'p.md', 'l.json']);
+    assert.ok(result.script.includes('\nReview this.\n'));
+    assert.ok(result.script.includes('\n{ "n": 1 }\n'));
+    assert.equal(result.script.includes('function other'), false);
+  });
+
+  it('leaves out the throw sites, roles and directives of unused declarations, so cover and sweep report none of them', async () => {
+    const { folder, result } = await buildFiles({
+      'entry.js': "import { used } from './m.js';\nreturn used();\n",
+      'm.js': [
+        'export function used() { return 1; }',
+        "export function other() { throw new Error('other'); }",
+        "export async function review() { return agent('p', { label: 'review' }); }",
+        '// @unreached no input gives this',
+        "export function marked() { throw new Error('marked'); }",
+        '// @end-states',
+        "export const STATUS = { done: 'done' };",
+        'export async function audit() {',
+        '  return agent(\'p\', {',
+        '    // @dead-agent-end The auditor died',
+        "    label: 'audit',",
+        '  });',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const script = join(folder, 'out.js');
+    const scenarios = join(folder, 'scenarios.js');
+
+    await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+    await writeFile(script, result.script);
+    await writeFile(scenarios, "export default [{ name: 's', respond: { '': 'ok' } }];\n");
+    const coverage = await cover({ script, scenarios });
+    const swept = await sweep({ script, scenarios });
+
+    assert.deepEqual({ ok: coverage.ok, roles: coverage.roles, throwSites: coverage.throwSites, endStates: coverage.endStates, findings: coverage.findings }, { ok: true, roles: [], throwSites: [], endStates: null, findings: [] });
+    assert.deepEqual({ ok: swept.ok, roles: swept.roles, findings: swept.findings }, { ok: true, roles: [], findings: [] });
+  });
+});
+
 describe('build check', () => {
   /**
    * Writes an entry with a part, a module, a text file and a JSON file, builds it, and returns its paths.
@@ -899,7 +1034,7 @@ describe('build check', () => {
     const folder = await makeTemporaryFolder();
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { a } from './a.js';\nimport notes from './notes.md';\nimport settings from './settings.json';\n// @include ./part.js\nreturn [a, notes, settings, p];\n");
     await writeFile(join(folder, 'part.js'), 'const p = 1;\nconst q = 2;\n');
-    await writeFile(join(folder, 'a.js'), 'export const a = 1;\nconst b = 2;\n');
+    await writeFile(join(folder, 'a.js'), 'export const a = () => b;\nconst b = 2;\n');
     await writeFile(join(folder, 'notes.md'), 'first\nsecond\n');
     await writeFile(join(folder, 'settings.json'), '{ "s": 1 }\n');
     const entry = join(folder, 'entry.js');
@@ -935,7 +1070,7 @@ describe('build check', () => {
     const realFolder = await realpath(folder);
     const edits = [
       { name: 'part.js', text: 'const p = 1;\nconst q = 3;\n', sourceLine: 2 },
-      { name: 'a.js', text: 'export const a = 1;\nconst b = 3;\n', sourceLine: 2 },
+      { name: 'a.js', text: 'export const a = () => b;\nconst b = 3;\n', sourceLine: 2 },
       { name: 'notes.md', text: 'first\nsecond line\n', sourceLine: 2 },
       { name: 'settings.json', text: '{ "s": 2 }\n', sourceLine: 1 },
       { name: 'entry.js', text: "export const meta = { name: 'x', description: 'd' };\nimport { a } from './a.js';\nimport notes from './notes.md';\nimport settings from './settings.json';\n// @include ./part.js\nreturn [a, notes, settings, p];\n", sourceLine: 1 },

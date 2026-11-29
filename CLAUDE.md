@@ -23,6 +23,7 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | part | A source file joined into the script as text, in a stated order. |
 | build | To write a workflow script from its source. The result is the built script. |
 | scope | The function scope that holds one module's code in the built script. |
+| unused declaration | A top-level function or constant of a module that no import names and no kept statement of the module reads, and whose evaluation has no effect. A build leaves it out of the built script. |
 | banner | The comment line after `meta` that names the entry a built script comes from. A build replaces an existing file at `out` only when it is a built script, which a banner marks, or for a build with no banner a first statement that is the `meta` statement. |
 | directive | A line comment that starts with @ and a word the tool reads. `// @include <path>` in an entry names a part. `// @end-states` on the line above a const declares the end states it lists. `// @unreached <reason>` on the line above a throw site or a label marks a throw site or a role that no scenario can reach. `// @dead-agent-end <text>` on the line above a label says that the end text of the sweep simulation of the role holds the text. `// @dead-agent-log <text>` there says that a new log line of that sweep simulation holds the text. |
 | config file | The `dwfb.config.js` or `dwfb.config.mjs` file, which lists the workflows a project builds. |

@@ -156,6 +156,36 @@ describe('joinModules source positions', () => {
   });
 });
 
+describe('joinModules unused declarations', () => {
+  it('blanks each unused declaration with the comment above it, keeps every line in place, and maps a blanked line to its own source line', async () => {
+    const moduleLines = [
+      'export function used() { return 1; }',
+      '// A note above other.',
+      'export function other() {',
+      '  return 2;',
+      '}',
+      'export const after = { a: 1 }; // kept',
+      'export const dropped = 3;',
+    ];
+    const { script, lineOrigins, findSourcePosition } = await joinFiles(
+      { 'entry.js': "export const meta = {};\nimport { used, after } from './a.js';\nreturn [used, after];\n", 'a.js': `${moduleLines.join('\n')}\n` },
+      false,
+    );
+    const lines = script.split('\n');
+    const firstLine = lines.indexOf('// a.js') + 3;
+    const bodyLines = moduleLines.map((_, index) => firstLine + index);
+
+    assert.deepEqual(bodyLines.map((line) => lines[line - 1]), ['function used() { return 1; }', ';', '', '', '', 'const after = { a: 1 }; // kept', ';']);
+    assert.match(lines[firstLine + moduleLines.length - 1], /^return \{ __proto__: null, after, used \}; /);
+    assert.deepEqual(bodyLines.map((line) => formatOrigin(lineOrigins[line - 1])), moduleLines.map((_, index) => `a.js:${index + 1}`));
+    assert.deepEqual(bodyLines.map((line) => {
+      const { line: sourceLine, column } = findSourcePosition(line, 1);
+      return `${sourceLine}:${column}`;
+    }), ['1:8', '2:1', '3:1', '4:1', '5:2', '6:8', '7:25']);
+    assert.equal(findSourcePosition(bodyLines[5], 14).column, 21);
+  });
+});
+
 describe('nameSource', () => {
   it('names a source from its path, with the reserved prefix', () => {
     assert.match(nameSource('lib/join-modules.js'), /^__dwfb_lib_join_modules_js_[0-9a-f]{8}$/);

@@ -51,7 +51,7 @@ This command writes the workflow script:
 dwfb build workflows/review/entry.js --out .claude/workflows/review.js
 ```
 
-The built script holds the `meta` statement, a banner line, the text files and JSON files, one scope per module and the rest of the entry. Each source line keeps its order, and a JavaScript line outside an import or export statement keeps its text. `--no-banner` leaves out the banner line. `--json` prints the result as one JSON object. When a write fails, the command prints no JSON object, and its message names each script that it wrote before the failure.
+The built script holds the `meta` statement, a banner line, the text files and JSON files, one scope per module and the rest of the entry. Each source line keeps its order. A JavaScript line keeps its text when it is outside an import statement, an export statement and an [unused declaration](#unused-declarations) with the comments directly above it. `--no-banner` leaves out the banner line. `--json` prints the result as one JSON object. When a write fails, the command prints no JSON object, and its message names each script that it wrote before the failure.
 
 The command replaces an existing file at `out` only when the file is a built script. A built script holds a banner line. For a build with no banner, a file whose first statement is the `meta` statement also counts as a built script. Any other existing file at the `out` of a workflow that builds with no finding stops the command before it writes anything. `--check` writes nothing and reports such a file as a file that differs. The `dwfb build` command that this report names stops at such a file until the file is removed. Since a script built with no banner holds no mark, a build with no banner can replace a hand-written workflow script at `out`.
 
@@ -79,6 +79,26 @@ The build then runs the contract check, which checks the built script against th
 A finding prints as `<file>:<line>:<column> <rule id> <what is wrong>. <how to fix it>.`, and the build writes nothing.
 
 A namespace import, such as `import * as a from './a.js'`, gives a frozen object, so the descriptor of each of its members reports `writable: false`. An ES module namespace reports `writable: true`. A write to a member throws in both.
+
+### Unused declarations
+
+The build leaves out each unused declaration of a module, which other bundlers call tree shaking. An unused declaration is a top-level function or `const` of a module that neither an import names nor a kept statement of the module reads, and whose evaluation has no effect. A function declaration, plain, `async` or a generator, has no effect. A `const` statement has no effect when each of its declarators has a plain name and an effect-free initializer. The default export of an expression counts as a `const` with the expression as its initializer.
+
+An initializer is effect-free when it is one of these:
+
+- a string, number, bigint, boolean, `null` or regular expression literal
+- a function or an arrow function
+- an object literal with no spread or computed key whose values are effect-free
+- an array literal with no spread whose elements are effect-free
+- a unary `-`, `+` or `!` on a literal, apart from `+` on a bigint
+- the name of a `const` above it, of a function declaration or of an import of the module
+- a text expression, which is a string or number literal, a template literal with no tag whose expressions are text expressions, a `+` of two text expressions, or the name of a `const` above it whose initializer is a text expression
+
+A call, `new`, a member read, a class and a name that the module does not declare, such as `args`, are not effect-free. So a statement whose evaluation logs, starts an agent, sets a phase or may throw stays in the built script. A class, a `let`, a `var` and a `const` with a pattern also stay.
+
+An import names an export whether or not the importer reads it, and the imports of every source of the build count. A namespace import, such as `import * as a from './a.js'`, keeps every export of its module. A function or `const` that only an unused declaration reads is unused too. A `const` statement with several declarators stays or leaves as one unit. The entry and its parts keep every statement.
+
+The lines of an unused declaration stay in place, blank apart from one `;`, so each line of the built script keeps its line number. The comments inside it leave with it. So does each comment on a line of its own directly above it, with no blank line between, so a directive above an unused declaration gives no finding. Its name leaves the object of its module's scope. The build has no option that keeps unused declarations. A script built by an earlier version that holds one shows as stale under `--check` until it is rebuilt.
 
 ### Text files and JSON files
 
@@ -749,7 +769,7 @@ An error that the script catches reaches no throw site, since a trace records on
 | `phase-unreached` | An element of `meta.phases` that no scenario reaches. |
 | `phase-unlisted` | A phase title that a scenario uses and `meta.phases` does not list. A scenario uses a phase when a call of its simulation runs under it or a `phase()` invocation of its simulation gives its title. |
 
-A built script keeps each comment line of its source, so the directives are written in the source, such as above a `const` of a module. [`dwfb locate`](#dwfb-locate) gives the source line of a finding's line.
+A built script keeps each comment line of its source apart from the comments in and directly above an [unused declaration](#unused-declarations), so the directives are written in the source, such as above a `const` of a module. [`dwfb locate`](#dwfb-locate) gives the source line of a finding's line.
 
 A scenario whose simulation stops is unread, and so is each scenario of a script that breaks a rule of [`dwfb validate`](#dwfb-validate). For each unread scenario, the command prints `<script> <scenario>: not read, since <reason>.` after the findings of a refused script. A script with an unread scenario gets no count lines, since a count over some of the scenarios would report a gap that is none.
 

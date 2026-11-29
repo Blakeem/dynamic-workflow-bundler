@@ -5,6 +5,7 @@ import { createFinding } from './finding.js';
 import { isIncludeComment } from './find-include-directives.js';
 import { findExportAssignments } from './find-export-assignments.js';
 import { findFreeNames } from './find-free-names.js';
+import { listTopLevelStatements } from './find-unused-declarations.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { readMetaObject } from './meta-statement.js';
 import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, PARSER_DEPTH_MESSAGE, parseSource } from './parse-source.js';
@@ -12,6 +13,7 @@ import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDecl
 
 /** @typedef {import('./expand-parts.js').IncludedPart} IncludedPart */
 /** @typedef {import('./finding.js').Finding} Finding */
+/** @typedef {import('./find-unused-declarations.js').TopLevelStatement} TopLevelStatement */
 /** @typedef {import('./syntax-tree.js').SyntaxNode} SyntaxNode */
 /** @typedef {'module' | 'text' | 'json'} SourceKind */
 
@@ -63,6 +65,8 @@ import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDecl
  *   source order. Empty for an entry.
  * @property {BuildGlobalDeclaration[]} buildGlobalDeclarations For an entry, each top-level statement's
  *   declaration of a name that BUILD_GLOBAL_READERS lists, in source order. Empty for a module.
+ * @property {TopLevelStatement[]} topLevelStatements For a module, each top-level statement apart from an
+ *   import and an export list, in source order. Empty for an entry, which keeps every statement.
  */
 
 /**
@@ -99,8 +103,8 @@ const DECLARATION_TYPES = new Set(['FunctionDeclaration', 'ClassDeclaration']);
 const TREE_DEPTH_MESSAGE = 'The file nests code deeper than the build can read';
 
 /**
- * Parses one source file and reads its imports, its exports, the edits that turn its import and export
- * statements into plain code, and every finding that the file alone shows.
+ * Parses one source file and reads its imports, its exports, its top-level statements, the edits that turn
+ * its import and export statements into plain code, and every finding that the file alone shows.
  * @param {string} text The normalized text of the file.
  * @param {string} file
  * @param {boolean} isEntry
@@ -109,7 +113,7 @@ const TREE_DEPTH_MESSAGE = 'The file nests code deeper than the build can read';
  * @returns {SourceAnalysis}
  */
 export function analyzeSource(text, file, isEntry, hasBanner, includes = []) {
-  const analysis = { findings: [], imports: [], exports: [], edits: [], metaEnd: null, topLevelNames: [], freeNames: [], buildGlobalDeclarations: [] };
+  const analysis = { findings: [], imports: [], exports: [], edits: [], metaEnd: null, topLevelNames: [], freeNames: [], buildGlobalDeclarations: [], topLevelStatements: [] };
   const liveLocals = new Set();
   const comments = [];
   const htmlCommentOffsets = [];
@@ -168,6 +172,7 @@ export function analyzeSource(text, file, isEntry, hasBanner, includes = []) {
     for (const identifier of findExportAssignments(program, liveLocals)) {
       addFinding('export-not-constant', `The module assigns to its export ${identifier.name}`, identifier.start);
     }
+    if (!isEntry) analysis.topLevelStatements = listTopLevelStatements(program, text, comments, DEFAULT_EXPORT_LOCAL);
   } catch (error) {
     // Acorn parses a member or call chain in a loop, so a chain too deep for the recursive tree walks still parses.
     if (!isStackOverflowError(error)) throw error;
@@ -295,7 +300,7 @@ function readImport(statement, text, analysis, addFinding) {
   const kindRead = readImportKind(statement, specifier);
   const otherSpecifier = statement.specifiers.find((specifierNode) => specifierNode.type !== 'ImportDefaultSpecifier');
 
-  analysis.edits.push(removeStatement(statement, text));
+  analysis.edits.push(removeStatement(statement.start, statement.end, text));
 
   if (!RELATIVE_PREFIXES.some((prefix) => specifier.startsWith(prefix))) {
     addFinding('import-not-relative', `The specifier ${JSON.stringify(specifier)} does not start with ./ or ../`, offset);
@@ -429,7 +434,7 @@ function readExport(statement, text, analysis, liveLocals, addFinding) {
 
   if (statement.type === 'ExportNamedDeclaration' && declaration === null) {
     for (const specifierNode of statement.specifiers) addExport(readModuleName(specifierNode.exported), specifierNode.local.name, true);
-    analysis.edits.push(removeStatement(statement, text));
+    analysis.edits.push(removeStatement(statement.start, statement.end, text));
     return;
   }
 
@@ -470,16 +475,17 @@ function findDefaultKeywordEnd(statement, text) {
 }
 
 /**
- * Removes an import or an export list and leaves a `;` where it stood, since the removed statement
- * separated its neighbours, which automatic semicolon insertion would otherwise join. Acorn's range can end
- * at a `;` on a later line, so the statement's own `;` stays in place.
- * @param {SyntaxNode} statement
+ * Removes a statement, such as an import, an export list or an unused declaration, and leaves a `;` where it
+ * stood, since the removed statement separated its neighbours, which automatic semicolon insertion would
+ * otherwise join. Acorn's range can end at a `;` on a later line, so the statement's own `;` stays in place.
+ * @param {number} start The statement's start, or the start of a comment above it that leaves with it.
+ * @param {number} end The offset just after the statement.
  * @param {string} text
  * @returns {Edit}
  */
-function removeStatement(statement, text) {
-  const hasSemicolon = text[statement.end - 1] === ';';
-  return hasSemicolon ? removeText(statement.start, statement.end - 1, text) : removeText(statement.start, statement.end, text, ';');
+export function removeStatement(start, end, text) {
+  const hasSemicolon = text[end - 1] === ';';
+  return hasSemicolon ? removeText(start, end - 1, text) : removeText(start, end, text, ';');
 }
 
 /**
