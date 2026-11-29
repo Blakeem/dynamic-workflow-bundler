@@ -1,0 +1,2 @@
+export const meta = { name: 'c-return', description: 'Returns what it got. Calls no agent.' }
+return { echo: args, typeofArgs: typeof args, argsFrozen: args !== null && typeof args === 'object' ? Object.isFrozen(args) : null, argsProto: args !== null && typeof args === 'object' ? Object.getPrototypeOf(args) === Object.prototype : null, fn() { return 1 }, undef: undefined, big: 5, nan: NaN, list: [1, , 3], date: { inner: [true, null] } }

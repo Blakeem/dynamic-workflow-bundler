@@ -30,13 +30,17 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | contract | The rules the Workflow runtime enforces on a script. |
 | rule | One entry of the contract, with an id and the Claude Code version it was measured on. |
 | finding | One place where a script or a source breaks a rule. |
-| scenario | The args and the scripted agent returns for one simulation. |
+| scenario | The args, the scripted agent returns and the child outcomes for one simulation. |
 | scenarios file | The ES module whose default export lists the scenarios of one script, each with a name and the end that passes it. |
 | simulation | One execution of a script against a scenario. A run is a real execution by the runtime. |
 | trace | The record of one simulation. |
 | call | One `agent()` invocation in a trace. |
+| child | A workflow that a script runs with `workflow()`. |
+| child call | One call of `workflow()` that names a child. |
+| child outcome | What a child call gets: the value the child returned or the error it threw. |
+| target | The name of a child call for `workflow('<name>')`, or the text of `scriptPath`, as the script gave it, for `workflow({ scriptPath })`. |
 | phase | The title the runtime groups a call under. `phase()` sets it for the calls after it, and a call's `phase` option sets it for that call alone. |
-| event | One call, `phase()` invocation or log line of a trace. A trace lists its events in the order the script made them. |
+| event | One call, child call, `phase()` invocation or log line of a trace. A trace lists its events in the order the script made them. |
 | inspection | What `dwfb inspect` shows of one trace: its events in order, or one call in full. |
 | role | The fixed start of a call's label, which names the kind of agent, such as `review` in `review:u1`. |
 | item | The part of a call's label after its role that names what the call works on, such as `u1` in `review:u1`. |
@@ -73,7 +77,7 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | end text | The text a simulation ends with: the `status` of the object it returns, `''` for none, or `<name>: <message>` of the error it throws. It holds a `// @dead-agent-end` text when that text is part of it, compared as written. |
 | new log line | A log line of a sweep simulation that is left when each log line of the scenario's own simulation removes one equal line. |
 | minimal return | The object that `createReturn()` makes for a schema: the values the caller gives, and for each required key it lacks the smallest value of its schema. |
-| stop | The end of a simulation that cannot go on: at a call that gets no usable scripted return, at the call after the runtime's cap on `agent()` calls, when the script waits on a promise that nothing settles, or before a script that reads a name the running Node lacks. |
+| stop | The end of a simulation that cannot go on: at a call that gets no usable scripted return, at a child call that gets no usable child outcome, at the call after the runtime's cap on `agent()` calls, when the script waits on a promise that nothing settles, or before a script that reads a name the running Node lacks. |
 | group | One `parallel()` or `pipeline()` invocation in a simulation. Each call made inside it records the group's index. |
 | runtime | The Claude Code Workflow runtime. The simulator is this project's stand-in for it. |
 

@@ -176,6 +176,23 @@ describe('sweep', () => {
     assert.deepEqual((await sweep(await writeFiles('listed', body, fixed))).roles?.find(({ role }) => role === 'fix')?.shown, true);
   });
 
+  it('gives dead-agent-diverged for a children function that counts across simulations, and shows the death with a fixed child outcome', async () => {
+    const body = [
+      "const d = await workflow('d');",
+      '// @dead-agent-end review died',
+      "const r = await agent('Review.', { label: 'review' });",
+      "if (r === null) return { status: d === 0 ? 'review died' : 'other' };",
+      "return { status: 'done' };",
+      '',
+    ].join('\n');
+    const counting = "let count = 0;\nexport default [{ name: 'a', respond: { review: 'ok' }, children: { d: () => ({ returns: count++ }) } }];\n";
+    const fixed = "export default [{ name: 'a', respond: { review: 'ok' }, children: { d: { returns: 0 } } }];\n";
+    const diverged = await sweep(await writeFiles('counting-child', body, counting));
+
+    assert.deepEqual(diverged.findings.map(({ rule, message }) => [rule, message]), [['dead-agent-diverged', 'With call 0 (label "review") of the scenario "a" dead, the sweep simulation of the role "review" does not make child call 0 (name "d") as the scenario\'s own simulation makes it, so the sweep tests no death of the role']]);
+    assert.deepEqual((await sweep(await writeFiles('fixed-child', body, fixed))).roles?.[0]?.shown, true);
+  });
+
   it('gives dead-agent-misplaced for a comment with a blank line below it, and dead-agent-untested with an end text for a role whose only scenario ends with it', async () => {
     const blank = "// @dead-agent-end no review\n\nconst review = await agent('Review.', { label: 'review' });\nif (review === null) throw new Error('no review');\nreturn { status: 'done' };\n";
     const untested = "// @dead-agent-end done\nawait agent('Review.', { label: 'review' });\nreturn { status: 'done' };\n";

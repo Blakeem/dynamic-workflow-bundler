@@ -15,6 +15,8 @@ const LEFT_OUT_ROWS = new Map([
   ['c37-deep-recursion', "It recurses in tail position, which the runtime's JavaScript engine runs with no end and Node ends with a RangeError."],
 ]);
 const USING_ROW = 'c05b-using';
+// The one child call of the cases names no saved workflow, and such a call threw on the runtime.
+const throwChildError = () => ({ kind: 'threw', name: 'Error', message: 'no workflow with that name' });
 
 /** @returns {boolean} */
 function canCompileUsing() {
@@ -41,7 +43,7 @@ describe('simulation of each contract case the runtime started', () => {
         callCount += 1;
         return null;
       };
-      const { end } = await runSimulation(text, { answerCall }, timeLimit);
+      const { end } = await runSimulation(text, { answerCall, answerChildCall: throwChildError }, timeLimit);
 
       assert.equal(callCount, 0, `${contractCase.id} calls agent()`);
       assert.equal(end.kind, contractCase.measured, JSON.stringify(end));

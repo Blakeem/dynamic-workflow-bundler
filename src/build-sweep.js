@@ -1,5 +1,6 @@
 import { createPlacedFinding } from './finding.js';
-import { findDivergedCall } from './find-diverged-call.js';
+import { formatChildCallName } from './find-child-outcome.js';
+import { findDivergedEvent } from './find-diverged-event.js';
 import { formatCallName } from './find-scripted-return.js';
 import { listNewLogLines } from './list-new-log-lines.js';
 import { readEndText } from './read-end-text.js';
@@ -42,8 +43,8 @@ const SHOWN_LINE_LENGTH = 120;
  * @property {string | null} label The label of the dead call.
  * @property {SweepEnd | null} end
  * @property {string[] | null} newLogs Each new log line of the sweep simulation, in full.
- * @property {boolean} shown True when the role has 1 or more texts, its sweep simulation made the calls of the own
- *   simulation up to the dead call and did not stop, and no text is missing.
+ * @property {boolean} shown True when the role has 1 or more texts, its sweep simulation made the calls and the child
+ *   calls of the own simulation up to the dead call and did not stop, and no text is missing.
  */
 
 /**
@@ -112,12 +113,13 @@ function readSweepProblems(sweptRole, { deadCall, trace }, ownRun, newLogs) {
   const { role, endTexts, logTexts } = sweptRole;
   const deadText = `With ${formatCallName(deadCall.call)} of the scenario "${ownRun.name}" dead`;
   const isMarked = isMarkedRole(sweptRole);
-  const divergedCall = findDivergedCall(ownRun.trace.calls, trace.calls, deadCall.call.index);
+  const divergedEvent = findDivergedEvent(ownRun.trace, trace, deadCall.call.index);
   const problems = [];
 
   // The end and the logs of a sweep simulation that diverged say nothing about the death of the dead call.
-  if (divergedCall !== null) {
-    const diverged = { rule: 'dead-agent-diverged', message: `${deadText}, the sweep simulation of the role "${role}" does not make ${formatCallName(divergedCall)} as the scenario's own simulation makes it, so the sweep tests no death of the role` };
+  if (divergedEvent !== null) {
+    const divergedName = divergedEvent.kind === 'call' ? formatCallName(divergedEvent.call) : formatChildCallName(divergedEvent.childCall);
+    const diverged = { rule: 'dead-agent-diverged', message: `${deadText}, the sweep simulation of the role "${role}" does not make ${divergedName} as the scenario's own simulation makes it, so the sweep tests no death of the role` };
 
     return isMarked ? [diverged] : [{ rule: 'dead-agent-unmarked', message: formatUnmarkedSentence(role) }, diverged];
   }

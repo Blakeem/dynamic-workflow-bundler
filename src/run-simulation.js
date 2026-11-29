@@ -24,7 +24,8 @@ import { findPosition, readPositionText } from './source-position.js';
  *   | { kind: 'stopped' } | { kind: 'never-settles' }} SimulationEnd
  *   How the script ended. `value` is the JSON value the runtime reports for the return. `frames` lists the
  *   frames of the thrown error, newest first, and is [] for an end with no error of the script, such as the
- *   time limit, and for each case readFrames names. `stopped` when `answerCall` throws a SimulationStop before the script's promise settles.
+ *   time limit, and for each case readFrames names. `stopped` when `answerCall` or `answerChildCall` throws a
+ *   SimulationStop before the script's promise settles.
  *   `never-settles` when the script waits on a promise that nothing settles, since no code can run, no
  *   answer is ready or pending and no timer is left.
  */
@@ -69,11 +70,24 @@ import { findPosition, readPositionText } from './source-position.js';
  */
 
 /**
- * @typedef {object} SimulationEvent One agent() call, phase() invocation or log line, in the order the
- *   script made them.
- * @property {'call' | 'phase' | 'log'} kind
- * @property {number} index For a call, the count of calls that `answerCall` got before it. For a phase or
- *   a log line, its index in `phases` or `logs`.
+ * @typedef {object} SimulationEvent One agent() call, child call, phase() invocation or log line, in the order
+ *   the script made them.
+ * @property {'call' | 'child' | 'phase' | 'log'} kind
+ * @property {number} index For a call, the count of calls that `answerCall` got before it, and for a child
+ *   call, the count of child calls that `answerChildCall` got before it. For a phase or a log line, its index
+ *   in `phases` or `logs`.
+ */
+
+/**
+ * @typedef {object} ChildCall One workflow() call that names a child, as `answerChildCall` gets it.
+ * @property {string | null} name The name for `workflow('<name>')`, else null.
+ * @property {string | null} scriptPath The `scriptPath` for `workflow({ scriptPath })`, else null.
+ * @property {unknown} args The args as the child gets them, a copy of the script's realm, or undefined for none.
+ */
+
+/**
+ * @typedef {{ kind: 'returned', value?: unknown } | { kind: 'threw', name: string, message: string }} ChildOutcome
+ *   What one child call gets. `value` is a JSON value, absent for a child that returned undefined.
  */
 
 /**
@@ -97,11 +111,14 @@ import { findPosition, readPositionText } from './source-position.js';
  *   that rejects, rejects that call, and the script gets that error itself. A SimulationStop thrown or
  *   rejected that way leaves the call unsettled instead. It ends the simulation only before the script's
  *   promise settles. After that, the simulation goes on to its end.
+ * @property {(childCall: ChildCall) => ChildOutcome} [answerChildCall] Gives the outcome of one child call. A
+ *   thrown error rejects that call, and a SimulationStop leaves it unsettled, as for `answerCall`. Absent
+ *   answers no child call, so the simulation stops at the first child call made before the script settled.
  */
 
 /**
  * @typedef {object} SimulationResult The part of a trace that the runtime stand-in records. It holds no
- *   call.
+ *   call and no child call.
  * @property {SimulationEnd} end
  * @property {string[]} logs
  * @property {Phase[]} phases
@@ -144,21 +161,23 @@ const ignoreRejection = () => {};
 const IDLE_SETTINGS = Object.freeze({ globalNames: RUNTIME_GLOBAL_NAMES, argsText: undefined, budgetTotal: null, budgetSpent: 0, budgetSpentPerCall: 0 });
 
 /**
- * Ends a simulation at the agent() call whose `answerCall` throws it, so the script runs no further. The
- * `answerCall` doc of SimulationOptions says when a stop ends nothing.
+ * Ends a simulation at the agent() call whose `answerCall` throws it, or at the child call whose
+ * `answerChildCall` throws it, so the script runs no further. The `answerCall` doc of SimulationOptions says
+ * when a stop ends nothing.
  */
 export class SimulationStop extends Error {
   constructor() {
-    super('The simulation stopped at an agent() call');
+    super('The simulation stopped at an agent() call or a child call');
     this.name = 'SimulationStop';
   }
 }
 
 /**
  * Runs a workflow script as the runtime of Claude Code 2.1.332 runs it, with no model call: each agent()
- * call gets what `answerCall` gives, once agent() has checked the call's schema. An answer reaches the
- * script only once the code the script queued before it has run, one answer per turn in the order the
- * answers are ready. Time is virtual. A timer runs once no other code of the script can run and no answer
+ * call gets what `answerCall` gives, once agent() has checked the call's schema, and each child call gets
+ * what `answerChildCall` gives. An answer reaches the script only once the code the script queued before it
+ * has run, one answer per turn in the order the answers are ready. A child call is no agent() call, and runs
+ * no child script. Time is virtual. A timer runs once no other code of the script can run and no answer
  * is ready or pending, so a wait of any length ends at once. A timer callback that throws ends nothing, as
  * an unhandled rejection ends nothing, since the runtime's handling of it was not measured.
  * A thrown error's frames are read from its stack once the script's promise has settled and the simulation
@@ -177,7 +196,7 @@ export async function runSimulation(text, options, scriptTimeLimit = SCRIPT_TIME
   const settings = readSettings(options);
   const metaEnd = readMetaEnd(text);
   const script = new Script(`${wrapScriptBody(text, metaEnd)}()`, { filename: SCRIPT_FILE_NAME });
-  const { simulation, host } = createSimulation(options.answerCall);
+  const { simulation, host } = createSimulation(options.answerCall, options.answerChildCall ?? answerNoChildCall);
   const { context, runtime, callSiteReader } = createScriptContext(host, settings);
   const frameSource = { callSiteReader, context, scriptTimeLimit, text, metaEnd };
   const stopIgnoringRejections = ignoreScriptRejections(runtime.ScriptPromise);
@@ -207,7 +226,7 @@ export async function runSimulation(text, options, scriptTimeLimit = SCRIPT_TIME
  *   running Node does not define them, such as Temporal on Node 24.
  */
 export function listMissingGlobalNames() {
-  const { context } = createScriptContext(createSimulation(() => null).host, IDLE_SETTINGS);
+  const { context } = createScriptContext(createSimulation(() => null, answerNoChildCall).host, IDLE_SETTINGS);
   const definedNames = new Set(runInContext('Object.getOwnPropertyNames(globalThis)', context));
 
   return RUNTIME_GLOBAL_NAMES.filter((name) => !definedNames.has(name));
@@ -320,6 +339,7 @@ function readSettings(options) {
   let argsText;
 
   if (typeof options?.answerCall !== 'function') throw new TypeError('runSimulation needs options.answerCall, a function');
+  if (options.answerChildCall !== undefined && typeof options.answerChildCall !== 'function') throw new TypeError('options.answerChildCall must be a function, or absent');
   if (typeof budget !== 'object') throw new TypeError('options.budget must be an object of total, spent and spentPerCall');
   if (!isBudgetTotal(budgetTotal)) throw new TypeError('options.budget.total must be null or a number of 0 or more');
   if (!isBudgetCount(budgetSpent)) throw new TypeError('options.budget.spent must be a finite number of 0 or more');
@@ -363,10 +383,16 @@ function readMetaEnd(text) {
   return first.end;
 }
 
+/** @type {NonNullable<SimulationOptions['answerChildCall']>} */
+function answerNoChildCall() {
+  throw new SimulationStop();
+}
+
 /**
  * @param {SimulationOptions['answerCall']} answerCall
+ * @param {NonNullable<SimulationOptions['answerChildCall']>} answerChildCall
  */
-function createSimulation(answerCall) {
+function createSimulation(answerCall, answerChildCall) {
   const groupStore = new AsyncLocalStorage();
   const simulation = {
     isActive: true,
@@ -377,6 +403,9 @@ function createSimulation(answerCall) {
     settledPromises: new WeakSet(),
     isStopped: false,
     callCount: 0,
+    childCallCount: 0,
+    /** @type {ChildRealm | null} Made at the first child call, so a simulation with none makes no context for it. */
+    childRealm: null,
     time: 0,
     nextTimerId: 1,
     /** @type {Map<number, TimerEntry>} */
@@ -417,6 +446,9 @@ function createSimulation(answerCall) {
       const callArguments = { prompt, opts, group: groupStore.getStore() ?? null, schema: schema === null ? null : simulation.takenSchemas.get(schema) };
 
       answerAgentCall(simulation, answerCall, callArguments, resolve, reject);
+    },
+    workflow: (name, scriptPath, args, resolve, reject) => {
+      settleChildCall(simulation, answerChildCall, { name, scriptPath, args }, resolve, reject);
     },
     setTimeout: (callback, delay) => addTimer(simulation, callback, delay),
     clearTimeout: (id) => {
@@ -502,7 +534,7 @@ function answerAgentCall(simulation, answerCall, callArguments, resolve, reject)
   try {
     answer = answerCall(call);
   } catch (error) {
-    rejectAgentCall(simulation, error, reject);
+    rejectCall(simulation, error, reject);
     return;
   }
   if (!isThenable(answer)) {
@@ -513,11 +545,84 @@ function answerAgentCall(simulation, answerCall, callArguments, resolve, reject)
   const settled = Promise.resolve(answer).then(
     (value) => addReadyAnswer(simulation, () => resolve(value)),
     (error) => {
-      if (simulation.isActive) rejectAgentCall(simulation, error, reject);
+      if (simulation.isActive) rejectCall(simulation, error, reject);
     },
   );
   simulation.pendingAnswers.add(settled);
   settled.then(() => simulation.pendingAnswers.delete(settled));
+}
+
+/**
+ * Settles one child call with the outcome `answerChildCall` gives, in a later turn than the call, as an
+ * agent() call is settled. No outcome settles once the simulation has ended.
+ * @param {ReturnType<typeof createSimulation>['simulation']} simulation
+ * @param {NonNullable<SimulationOptions['answerChildCall']>} answerChildCall
+ * @param {ChildCall} childCall
+ * @param {(value: unknown) => void} resolve
+ * @param {(reason: unknown) => void} reject
+ */
+function settleChildCall(simulation, answerChildCall, childCall, resolve, reject) {
+  let outcome = null;
+  let childRealm = null;
+  let childError = null;
+  let value;
+
+  if (!simulation.isActive) return;
+  simulation.events.push({ kind: 'child', index: simulation.childCallCount });
+  simulation.childCallCount += 1;
+  try {
+    outcome = answerChildCall(childCall);
+  } catch (error) {
+    rejectCall(simulation, error, reject);
+    return;
+  }
+  childRealm = simulation.childRealm ??= createChildRealm();
+  if (outcome.kind === 'returned') {
+    value = Object.hasOwn(outcome, 'value') ? childRealm.parseJson(JSON.stringify(outcome.value)) : undefined;
+    addReadyAnswer(simulation, () => resolve(value));
+    return;
+  }
+  childError = childRealm.createError(outcome.name, outcome.message);
+  // Not measured: a script that throws this error again ends with its name, as for an error a runtime function throws.
+  simulation.runtimeErrors.add(childError);
+  addReadyAnswer(simulation, () => reject(childError));
+}
+
+/**
+ * @typedef {object} ChildRealm The maker of the values a child call settles with, each a function of a realm
+ *   other than the script's.
+ * @property {(text: string) => unknown} parseJson
+ * @property {(name: string, message: string) => object} createError
+ */
+
+/** @returns {ChildRealm} */
+function createChildRealm() {
+  const context = createContext(Object.create(null), CONTEXT_OPTIONS);
+
+  return runInContext(`(${createChildValueMaker})`, context)();
+}
+
+/**
+ * Gives the maker of the values that a child call settles with. On Claude Code 2.1.332 the value a child
+ * returned reaches the script as a copy of another realm than the script's, and the error a child threw as an
+ * object whose own keys are name, message, stack and toString, which is no instance of the script's Error
+ * (tests/fixtures/runtime/child-probe/child-probes.measured.json). The simulation compiles this function in a
+ * context of its own, whose Function refuses code from strings, so it reads no name of this module.
+ * Not measured: the text of `stack` and what `toString` gives, which here are the error's name and message.
+ * @returns {ChildRealm}
+ */
+function createChildValueMaker() {
+  'use strict';
+  const parseJson = JSON.parse;
+
+  return {
+    parseJson: (text) => parseJson(text),
+    createError: (name, message) => {
+      const text = message === '' ? name : `${name}: ${message}`;
+
+      return { name, message, stack: text, toString: () => text };
+    },
+  };
 }
 
 /**
@@ -554,11 +659,12 @@ function readPhaseOption(opts) {
 
 /**
  * @param {ReturnType<typeof createSimulation>['simulation']} simulation
- * @param {() => void} settleCall Settles one agent() call.
+ * @param {() => void} settleCall Settles one agent() call or child call.
  */
 function addReadyAnswer(simulation, settleCall) {
   // A subagent's answer needs a model call, so it cannot reach the script in the turn that made the call.
-  // No runtime fixture measures this order.
+  // No runtime fixture measures this order for agent() calls. For a child call, `order of a child start`
+  // of tests/fixtures/runtime/child-probe/child-probes.measured.json measures it on Claude Code 2.1.332.
   simulation.readyAnswers.push({
     settle: () => {
       if (simulation.isActive) settleCall();
@@ -567,13 +673,14 @@ function addReadyAnswer(simulation, settleCall) {
 }
 
 /**
- * Rejects one agent() call with what `answerCall` threw, in a later turn than the call. A SimulationStop
- * leaves the call unsettled, and stops the simulation at once only before the script's promise settles.
+ * Rejects one agent() call or child call with what `answerCall` or `answerChildCall` threw, in a later turn
+ * than the call. A SimulationStop leaves the call unsettled, and stops the simulation at once only before the
+ * script's promise settles.
  * @param {ReturnType<typeof createSimulation>['simulation']} simulation
  * @param {unknown} error
  * @param {(reason: unknown) => void} reject
  */
-function rejectAgentCall(simulation, error, reject) {
+function rejectCall(simulation, error, reject) {
   if (!(error instanceof SimulationStop)) {
     addReadyAnswer(simulation, () => reject(error));
     return;

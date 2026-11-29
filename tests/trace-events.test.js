@@ -14,7 +14,7 @@ const META = "export const meta = { name: 'p', description: 'd' }\n";
 const FAILING_SCHEMA = 'schema: []';
 const PASSING_SCHEMA = "schema: { type: 'object' }";
 const PROGRESS_KEYS = ['type', 'index', 'title', 'phaseIndex', 'phaseTitle'];
-const EVENT_LISTS = { call: 'calls', phase: 'phases', log: 'logs' };
+const EVENT_LISTS = { call: 'calls', child: 'childCalls', phase: 'phases', log: 'logs' };
 
 const temporaryFolders = [];
 after(async () => {
@@ -36,7 +36,7 @@ async function writeScript(name, text) {
 }
 
 /**
- * Checks that each element of `calls`, `phases` and `logs` has one event, that the events of one kind hold
+ * Checks that each element of `calls`, `childCalls`, `phases` and `logs` has one event, that the events of one kind hold
  * the indexes 0, 1, 2 and so on in order, and that each phase's beforeCall counts the call events before it.
  * @param {import('../src/simulate.js').Trace} trace
  */
@@ -49,7 +49,7 @@ function checkEvents(trace) {
 
     assert.deepEqual(indexes, [...trace[list].keys()], kind);
   }
-  assert.equal(trace.events.length, trace.calls.length + trace.phases.length + trace.logs.length);
+  assert.equal(trace.events.length, trace.calls.length + trace.childCalls.length + trace.phases.length + trace.logs.length);
   for (const event of trace.events) {
     if (event.kind === 'call') callEventCount += 1;
     if (event.kind === 'phase') callEventCounts.push(callEventCount);

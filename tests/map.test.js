@@ -206,10 +206,10 @@ describe('map', () => {
 
   it('leaves unmapped an error that the simulator threw, and an error whose stack a catch block read before it threw the error again', async () => {
     const scenarioText = "export default [{ name: 'a', expect: 'threw', args: {} }];\n";
-    const simulatorError = await writeFiles('simulator-error', "await workflow('other');\n", scenarioText);
+    const simulatorError = await writeFiles('simulator-error', 'await workflow(5);\n', scenarioText);
     const readStack = await writeFiles('read-stack', "try {\n  throw new Error('Gone');\n} catch (error) {\n  log(error.stack);\n  throw error;\n}\n", scenarioText);
 
-    assert.deepEqual((await map(simulatorError)).unmapped, [{ scenario: 'a', reason: `the script threw Error: workflow() is not simulated${NO_PLACE_NOTE}` }]);
+    assert.deepEqual((await map(simulatorError)).unmapped, [{ scenario: 'a', reason: `the script threw TypeError: workflow() expects a workflow name (string) or {scriptPath: string}${NO_PLACE_NOTE}` }]);
     assert.deepEqual((await map(readStack)).unmapped, [{ scenario: 'a', reason: `the script threw Error: Gone${NO_PLACE_NOTE}` }]);
   });
 

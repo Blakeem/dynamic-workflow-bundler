@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { checkScenarios } from '../src/check-scenarios.js';
 
 const FILE_LABEL = 'The scenarios file s.js';
-const ROW_FORM = '{ name, args, respond, budget, expect, when, endState }';
+const ROW_FORM = '{ name, args, respond, children, budget, expect, when, endState }';
 
 /**
  * @param {unknown} value

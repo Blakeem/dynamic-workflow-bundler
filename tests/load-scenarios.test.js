@@ -46,7 +46,7 @@ describe('loadScenarios', () => {
 
     await assertUsageError(join(folder, 'missing.js'), `The scenarios file ${join(folder, 'missing.js')} does not exist`);
     await assertUsageError(join(folder, 'sub'), `The scenarios file ${join(folder, 'sub')} is not a file`);
-    await assertUsageError(noDefault, `The scenarios file ${noDefault} does not export default a list of scenarios of the form { name, args, respond, budget, expect, when, endState }`);
+    await assertUsageError(noDefault, `The scenarios file ${noDefault} does not export default a list of scenarios of the form { name, args, respond, children, budget, expect, when, endState }`);
   });
 
   it('names the cause when the file throws as it loads or as its default export is read', async () => {

@@ -78,6 +78,16 @@ export function describeObjectKind(value) {
 }
 
 /**
+ * @param {unknown} value Not null and not undefined.
+ * @returns {string} Such as `a number` or `an array`.
+ */
+export function describeKind(value) {
+  if (typeof value === 'object') return describeObjectKind(value);
+  if (typeof value === 'bigint') return 'a BigInt';
+  return `a ${typeof value}`;
+}
+
+/**
  * @param {object} value
  * @returns {boolean} True for an object whose prototype is Object.prototype or null.
  */

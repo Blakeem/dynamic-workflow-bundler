@@ -13,13 +13,13 @@ const PROBES = ['sim-probe-values', 'sim-probe-boundary', 'sim-probe-names'];
 const OTHER_ENGINE = 'the text is written by another JavaScript engine';
 const SESSION_VALUE = 'the value belongs to the session that measured it';
 const CALLS_AGENT = 'the key calls agent()';
-const NO_CHILD_SCRIPT = 'workflow() runs no child script in a simulation';
-const LEFT_OUT_REASONS = [OTHER_ENGINE, SESSION_VALUE, CALLS_AGENT, NO_CHILD_SCRIPT];
+const SCRIPTED_CHILD = 'a scenario scripts the outcome of a child call';
+const LEFT_OUT_REASONS = [OTHER_ENGINE, SESSION_VALUE, CALLS_AGENT, SCRIPTED_CHILD];
 // The probe keys whose measured text no simulation can give, each with its reason.
 const LEFT_OUT_KEYS = [
   { probe: 'sim-probe-values', key: 'budget spent', reason: SESSION_VALUE },
-  { probe: 'sim-probe-values', key: 'workflow unknown name', reason: NO_CHILD_SCRIPT },
-  { probe: 'sim-probe-values', key: 'workflow missing path', reason: NO_CHILD_SCRIPT },
+  { probe: 'sim-probe-values', key: 'workflow unknown name', reason: SCRIPTED_CHILD },
+  { probe: 'sim-probe-values', key: 'workflow missing path', reason: SCRIPTED_CHILD },
   { probe: 'sim-probe-names', key: 'agent unknown agentType', reason: CALLS_AGENT },
   { probe: 'sim-probe-names', key: 'budget assign', reason: OTHER_ENGINE },
 ];
@@ -60,7 +60,7 @@ const returnScripts = (await readJsonFixture('return-scripts.measured.json')).sc
 for (const { probe, text, measured } of probes) {
   describe(`${probe}.js, as Claude Code ${measured.measuredOn} ran it`, () => {
     let simulation = null;
-    const simulate = () => (simulation ??= runSimulation(text, { args: measured.args, answerCall: () => 'answer' }));
+    const simulate = () => (simulation ??= runSimulation(text, { args: measured.args, answerCall: () => 'answer', answerChildCall: () => ({ kind: 'threw', name: 'Error', message: 'a scripted child' }) }));
 
     for (const key of Object.keys(measured.result)) {
       if (LEFT_OUT_KEYS.some((row) => row.probe === probe && row.key === key)) continue;
@@ -441,8 +441,17 @@ describe('the context', () => {
     assert.deepEqual(result, { end: { kind: 'returned', value: { value: 'early' } }, logs: [], phases: [], groups: [], events: [{ kind: 'call', index: 0 }] });
   });
 
+  it('stops at the first child call when no answerChildCall is given, and rejects a child call with what answerChildCall throws', async () => {
+    const body = "try { await workflow('docs') } catch (error) { return error.message }\nreturn 'no stop'";
+    const failure = new Error('from the host');
+
+    assert.deepEqual(await simulateBody(body), { end: { kind: 'stopped' }, logs: [], phases: [], groups: [], events: [{ kind: 'child', index: 0 }] });
+    assert.deepEqual((await simulateBody(body, { answerChildCall: () => { throw failure; } })).end, { kind: 'returned', value: 'from the host' });
+  });
+
   it('rejects options it cannot pass to the script, and a script the runtime refuses', async () => {
     await assert.rejects(runSimulation(`${META}return 1`, {}), { name: 'TypeError', message: /answerCall/ });
+    await assert.rejects(simulateBody('return 1', { answerChildCall: 'docs' }), { name: 'TypeError', message: 'options.answerChildCall must be a function, or absent' });
     await assert.rejects(simulateBody('return 1', { args: () => 1 }), { name: 'TypeError', message: /options\.args/ });
     await assert.rejects(simulateBody('return 1', { args: { count: 1n } }), { name: 'TypeError', message: /options\.args.*BigInt/ });
     await assert.rejects(simulateBody('return 1', { budget: 5 }), { name: 'TypeError', message: /options\.budget must/ });

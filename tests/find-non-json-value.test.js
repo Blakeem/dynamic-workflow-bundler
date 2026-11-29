@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { describeObjectKind, findNonJsonValue, isPlainObject } from '../src/find-non-json-value.js';
+import { describeKind, describeObjectKind, findNonJsonValue, isPlainObject } from '../src/find-non-json-value.js';
 
 describe('findNonJsonValue', () => {
   it('finds nothing in JSON values', () => {
@@ -42,5 +42,13 @@ describe('the kind of an object', () => {
     assert.equal(describeObjectKind(new Error('x')), 'an Error');
     assert.equal(describeObjectKind(new Uint8Array(1)), 'a Uint8Array');
     assert.equal(isPlainObject(new Record()), false);
+  });
+
+  it('names the kind of a value of any type that is no null and no undefined', () => {
+    assert.equal(describeKind([]), 'an array');
+    assert.equal(describeKind(new Map()), 'a Map');
+    assert.equal(describeKind(1n), 'a BigInt');
+    assert.equal(describeKind(1), 'a number');
+    assert.equal(describeKind(() => 1), 'a function');
   });
 });

@@ -1,11 +1,14 @@
 /**
  * @typedef {object} RuntimeHost The simulation's side of the runtime functions. The context calls these
- *   and reaches nothing else of the simulation, apart from the values and errors that `agent` settles with.
+ *   and reaches nothing else of the simulation, apart from the values and errors that `agent` and `workflow`
+ *   settle with.
  * @property {(line: string) => void} log
  * @property {(title: string) => void} phase
  * @property {(prompt: unknown, opts: unknown, schema: object | null, resolve: (value: unknown) => void, reject: (reason: unknown) => void) => void} agent
  *   `schema` is the schema object that agent() read from `opts` and checked with `findSchemaRefusal`, or null
  *   for a call with no schema.
+ * @property {(name: string | null, scriptPath: string | null, args: unknown, resolve: (value: unknown) => void, reject: (reason: unknown) => void) => void} workflow
+ *   One child call, with the target that workflow() checked and its args as copyValue copied them.
  * @property {(callback: unknown, delay: number) => number} setTimeout
  * @property {(id: unknown) => void} clearTimeout
  * @property {(kind: 'parallel' | 'pipeline', items: number, stages: number) => number} openGroup Gives the
@@ -51,6 +54,7 @@ export function installRuntimeGlobals(host, settings) {
   const ScriptPromise = Promise;
   const ScriptError = Error;
   const ScriptRangeError = RangeError;
+  const ScriptTypeError = TypeError;
   const ScriptString = String;
   const RealDate = Date;
   const { create: createObject, defineProperty, freeze, getOwnPropertyNames, keys: listKeys, setPrototypeOf } = Object;
@@ -69,7 +73,7 @@ export function installRuntimeGlobals(host, settings) {
   const ITEM_LIST_MESSAGE = 'pipeline() expects an array as the first argument';
   const STAGE_MESSAGE = 'pipeline() stages must be functions: pipeline(items, item => ..., result => ...)';
   const WORKFLOW_TARGET_MESSAGE = 'workflow() expects a workflow name (string) or {scriptPath: string}';
-  const WORKFLOW_MESSAGE = 'workflow() is not simulated';
+  const WORKFLOW_ARGS_CYCLE_MESSAGE = 'JSON.stringify cannot serialize cyclic structures.';
   const CYCLE_MESSAGE = 'Maximum call stack size exceeded.';
   // The runtime's texts for a schema it refuses before any agent starts.
   const SCHEMA_KIND_MESSAGE = 'WeakMap keys must be objects or non-registered symbols';
@@ -104,6 +108,7 @@ export function installRuntimeGlobals(host, settings) {
     throw host.createRuntimeError(name, message);
   };
   const createListCycleError = () => new ScriptRangeError(CYCLE_MESSAGE);
+  const createArgsCycleError = () => new ScriptTypeError(WORKFLOW_ARGS_CYCLE_MESSAGE);
 
   const copyValue = (value, createCycleError) => {
     const ancestors = [];
@@ -230,12 +235,16 @@ export function installRuntimeGlobals(host, settings) {
     host.agent(prompt, opts, schema, settleAnswer, reject);
   });
 
-  const runWorkflow = async (target) => {
+  // The child gets its args as copyValue copies them, and args with a cycle reject the call with the
+  // runtime's error of the script's realm.
+  const runWorkflow = (target, workflowArgs) => new ScriptPromise((resolve, reject) => {
     const isName = typeof target === 'string';
-    const isScriptPath = target !== null && typeof target === 'object' && typeof target.scriptPath === 'string';
-    if (!isName && !isScriptPath) throwRuntimeError('TypeError', WORKFLOW_TARGET_MESSAGE);
-    throwRuntimeError('Error', WORKFLOW_MESSAGE);
-  };
+    // The one read of `target.scriptPath`, so a getter cannot give the call a target that workflow() did not check.
+    const scriptPath = !isName && target !== null && typeof target === 'object' ? target.scriptPath : undefined;
+    if (!isName && typeof scriptPath !== 'string') throwRuntimeError('TypeError', WORKFLOW_TARGET_MESSAGE);
+    const argsCopy = copyValue(workflowArgs, createArgsCycleError);
+    host.workflow(isName ? target : null, isName ? null : scriptPath, argsCopy, resolve, reject);
+  });
 
   const { budgetTotal, budgetSpent, budgetSpentPerCall } = settings;
   const countSpent = () => budgetSpent + budgetSpentPerCall * answeredCallCount;
@@ -266,7 +275,7 @@ export function installRuntimeGlobals(host, settings) {
   globalThis.agent = (...callArgs) => runAgent(callArgs[0], callArgs[1]);
   globalThis.parallel = (thunks) => runParallel(thunks);
   globalThis.pipeline = (items, ...stages) => runPipeline(items, stages);
-  globalThis.workflow = (target) => runWorkflow(target);
+  globalThis.workflow = (target, workflowArgs) => runWorkflow(target, workflowArgs);
   globalThis.phase = (title) => {
     host.phase(convertToText(title));
   };

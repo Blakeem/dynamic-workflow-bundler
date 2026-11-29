@@ -1,4 +1,5 @@
 import { AGENT_CALL_LIMIT, CONTRACT_RUNTIME_VERSION, isPastCallLimit } from './contract.js';
+import { findChildOutcome, formatChildCallName } from './find-child-outcome.js';
 import { findFreeNames } from './find-free-names.js';
 import { findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { findScriptedReturn, formatCallName } from './find-scripted-return.js';
@@ -14,7 +15,7 @@ import { checkScriptFile } from './validate.js';
 
 // A misspelled key such as `scenarios` would otherwise read as a missing scenario.
 export const SIMULATE_OPTION_KEYS = new Set(['script', 'scenario']);
-export const SCENARIO_KEYS = new Set(['name', 'args', 'respond', 'budget']);
+export const SCENARIO_KEYS = new Set(['name', 'args', 'respond', 'children', 'budget']);
 const BUDGET_KEYS = new Set(['total', 'spent', 'spentPerCall']);
 // A run of such a script on Claude Code 2.1.332 did not end while it was watched, and no runtime fixture
 // records an end, so the simulation stops rather than report one.
@@ -36,10 +37,22 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  */
 
 /**
+ * @typedef {(childCall: Omit<TraceChildCall, 'outcome'>, earlierChildCalls: TraceChildCall[]) => unknown} ChildrenFunction
+ *   Gives the scripted child outcome of one child call.
+ */
+
+/**
+ * @typedef {ChildrenFunction | Record<string, unknown>} Children A function, or an object keyed by the end of
+ *   a target whose values are each a scripted child outcome, a list of them or a ChildrenFunction. A scripted
+ *   child outcome is `{ returns: <JSON value or undefined> }` or `{ throws: { name?, message } }`.
+ */
+
+/**
  * @typedef {object} Scenario
  * @property {string} [name]
  * @property {unknown} [args] A JSON value, or absent for no args.
  * @property {Respond} [respond] Absent answers no call.
+ * @property {Children} [children] Absent answers no child call.
  * @property {{ total?: number | null, spent?: number, spentPerCall?: number }} [budget]
  */
 
@@ -60,12 +73,24 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  */
 
 /**
+ * @typedef {object} TraceChildCall One workflow() call that names a child, in call order.
+ * @property {number} index From 0.
+ * @property {string | null} name The name for `workflow('<name>')`, else null.
+ * @property {string | null} scriptPath The `scriptPath` for `workflow({ scriptPath })`, as the script gave it, else null.
+ * @property {unknown} [args] A JSON copy of the args as the child gets them, absent for no args, or null for args
+ *   JSON cannot hold, such as args that hold a BigInt.
+ * @property {import('./run-simulation.js').ChildOutcome} [outcome] Absent for the child call the simulation
+ *   stopped at, and for a child call made after the script settled that got no usable child outcome.
+ */
+
+/**
  * @typedef {Exclude<import('./run-simulation.js').SimulationEnd, { kind: 'stopped' } | { kind: 'never-settles' }>
  *   | { kind: 'stopped', reason: 'unanswered' | 'wrong-type' | 'not-json' | 'api-refuses-schema' | 'breaks-schema' | 'check-out-of-stack' | 'call-limit', message: string, call: number }
+ *   | { kind: 'stopped', reason: 'child-unanswered' | 'child-wrong-type' | 'child-not-json', message: string, childCall: number }
  *   | { kind: 'stopped', reason: 'node-lacks-name' | 'never-settles', message: string }
  *   | { kind: 'refused', findings: Finding[] }} TraceEnd How the simulation ended. A `threw` end's `frames`
  *   are as runSimulation gives them. A stop's message has no closing period. `call` is the index of the call
- *   the simulation stopped at.
+ *   the simulation stopped at, and `childCall` the index of the child call it stopped at.
  */
 
 /**
@@ -75,21 +100,22 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  * @property {string} runtime The Claude Code version the simulation stands in for.
  * @property {TraceEnd} end
  * @property {TraceCall[]} calls
+ * @property {TraceChildCall[]} childCalls A child call is no element of `calls`.
  * @property {import('./run-simulation.js').Group[]} groups Each `beforeCall` counts only the calls of
  *   `calls`.
  * @property {import('./run-simulation.js').Phase[]} phases Each `beforeCall` counts only the calls of
  *   `calls`.
  * @property {string[]} logs
- * @property {TraceEvent[]} events One event per element of `calls`, `phases` and `logs`, in the order the
- *   script made them, a call made after the script settled included. A call that the argument check of
- *   agent() rejects is not in `calls` and has no event, although the runtime reports it. A script that did
- *   not run has none.
+ * @property {TraceEvent[]} events One event per element of `calls`, `childCalls`, `phases` and `logs`, in the
+ *   order the script made them, a call made after the script settled included. A call that the argument check of
+ *   agent() rejects is not in `calls` and has no event, although the runtime reports it, and neither has a
+ *   workflow() call that its argument check rejects. A script that did not run has none.
  */
 
 /**
  * @typedef {object} TraceEvent
- * @property {'call' | 'phase' | 'log'} kind
- * @property {number} index The index in `calls`, `phases` or `logs`.
+ * @property {'call' | 'child' | 'phase' | 'log'} kind
+ * @property {number} index The index in `calls`, `childCalls`, `phases` or `logs`.
  */
 
 /**
@@ -122,17 +148,27 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  * one agent after which agent() throws on the runtime, and a budget that grows by a different count at each call.
  * The `stack` text of an error may name files and lines of the simulator on this machine, so a script that
  * logs a stack or puts one in a prompt gets output that differs between machines.
- * A call of `workflow()` that names a workflow throws an Error with the message
- * `workflow() is not simulated`. Time is virtual, so each `agent()` call answers before any timer runs and
+ * Each child call gets the child outcome that the scenario's children gives it, as `findChildOutcome()` finds
+ * it, and the simulation stops at a child call that gets none it can use. A child that returned gives the script
+ * a JSON copy of the value that belongs to another realm than the script's, and a child that threw rejects the
+ * call with an error that holds the name and the message and is no instance of the script's Error. Args with a
+ * cycle reject the call with a TypeError, and such a call is no child call of the trace. A child call is no
+ * `agent()` call, so it counts for no cap and adds nothing to the budget. The simulator runs no child script, so it
+ * checks no child script, makes no `agent()` call of a child and counts no tokens of a child. It writes none of
+ * the log lines the runtime writes around a child, since they hold the `meta.name` of the child script, and it
+ * does not check that a named child exists or that a `scriptPath` names a file.
+ * Time is virtual, so each `agent()` call and child call answers before any timer runs and
  * a wait of any length ends at once. Code after a script's first `await` has no time limit. So a loop
  * there with no end keeps the simulation from ending, unless it calls `agent()` and waits for an `agent()`
  * answer or a timer between those calls, since the simulation then stops at the cap on `agent()` calls.
  * A wait for a promise that settles at once, such as `await null`, does not count.
  * A call made after the script settled that gets no usable scripted return or comes after the
- * AGENT_CALL_LIMIT calls stops nothing, and its record has no `returned` key.
+ * AGENT_CALL_LIMIT calls stops nothing, and its record has no `returned` key. A child call made after the
+ * script settled that gets no usable child outcome stops nothing, and its record has no `outcome` key.
  * A `threw` end holds `frames`, which the TraceEnd typedef describes.
  * Rejects with a UsageError for options or a scenario of another shape, for a script `validate()` rejects,
- * and for a respond function that throws at a call, before or after the script settles.
+ * and for a respond function that throws at a call or a children function that throws at a child call,
+ * before or after the script settles.
  * @param {{ script: string, scenario?: Scenario }} options `script` as `validate()` takes it.
  * @returns {Promise<Trace>}
  */
@@ -172,10 +208,10 @@ async function simulateScenario(script, scenario, deadCallIndex) {
 
   if (lackedName !== null) return createTraceWithoutRun(traceHead, { kind: 'stopped', reason: 'node-lacks-name', message: formatLackedNameMessage(lackedName) });
 
-  const recorder = createCallRecorder(scenario.respond, deadCallIndex);
-  const result = await runSimulation(text, { args: scenario.args, budget: scenario.budget, answerCall: recorder.answerCall });
+  const recorder = createCallRecorder(scenario.respond, scenario.children, deadCallIndex);
+  const result = await runSimulation(text, { args: scenario.args, budget: scenario.budget, answerCall: recorder.answerCall, answerChildCall: recorder.answerChildCall });
 
-  if (recorder.respondFailure !== null) throw await createRespondFailure(recorder.respondFailure.call, recorder.respondFailure.error);
+  if (recorder.scenarioFailure !== null) throw await createScenarioFailure(recorder.scenarioFailure);
 
   const droppedCalls = recorder.rejectedCalls;
   const events = convertEvents(result.events, droppedCalls);
@@ -185,6 +221,7 @@ async function simulateScenario(script, scenario, deadCallIndex) {
     // runSimulation ignores a stop at a call made after the script settled, so only a stop before it ends the trace.
     end: result.end.kind === 'stopped' ? /** @type {TraceEnd} */ (recorder.stopEnd) : convertRunEnd(result.end),
     calls: recorder.calls,
+    childCalls: recorder.childCalls,
     groups: result.groups.map((group) => ({ ...group, parent: copyGroupStamp(group.parent), beforeCall: countTraceCalls(group.beforeCall, droppedCalls) })),
     phases: result.phases.map((phase) => ({ ...phase, beforeCall: countTraceCalls(phase.beforeCall, droppedCalls) })),
     logs: result.logs,
@@ -194,7 +231,7 @@ async function simulateScenario(script, scenario, deadCallIndex) {
 
 /**
  * Gives each call event the index of its call in the trace, and drops the event of each call the trace
- * drops.
+ * drops. A child call event keeps its index, since the trace drops no child call.
  * @param {import('./run-simulation.js').SimulationEvent[]} simulationEvents
  * @param {Set<number>} droppedCalls The index of each dropped call among the calls `answerCall` got.
  * @returns {TraceEvent[]}
@@ -265,15 +302,24 @@ function readOptions(options) {
  * @param {unknown} scenario
  */
 export function checkScenario(scenario) {
-  if (!isObject(scenario)) throw new UsageError('simulate() takes scenario, an object of name, args, respond and budget');
+  if (!isObject(scenario)) throw new UsageError('simulate() takes scenario, an object of name, args, respond, children and budget');
   const unknownKey = Object.keys(scenario).find((key) => !SCENARIO_KEYS.has(key));
   if (unknownKey !== undefined) throw new UsageError(`The scenario takes no key ${unknownKey}`);
-  const { name, args, respond, budget } = scenario;
+  const { name, args, respond, children, budget } = scenario;
   if (name !== undefined && typeof name !== 'string') throw new UsageError('The scenario name must be a string');
   if (args !== undefined) checkArgs(args);
   // A Map would answer no call, since only an object's own keys are read.
-  if (respond !== undefined && typeof respond !== 'function' && !(isObject(respond) && isPlainObject(respond))) throw new UsageError('The scenario respond must be an object keyed by label prefix, or a function');
+  if (respond !== undefined && !isKeyedOrFunction(respond)) throw new UsageError('The scenario respond must be an object keyed by label prefix, or a function');
+  if (children !== undefined && !isKeyedOrFunction(children)) throw new UsageError('The scenario children must be an object keyed by the end of a target, or a function');
   if (budget !== undefined) checkBudget(budget);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {boolean} True for a function or a plain object.
+ */
+function isKeyedOrFunction(value) {
+  return typeof value === 'function' || (isObject(value) && isPlainObject(value));
 }
 
 /**
@@ -326,31 +372,36 @@ function formatLackedNameMessage(name) {
  * @returns {Trace}
  */
 function createTraceWithoutRun(traceHead, end) {
-  return { ...traceHead, end, calls: [], groups: [], phases: [], logs: [], events: [] };
+  return { ...traceHead, end, calls: [], childCalls: [], groups: [], phases: [], logs: [], events: [] };
 }
 
 /**
- * @typedef {object} RespondFailure The first call whose respond function threw.
- * @property {Omit<TraceCall, 'returned'>} call
- * @property {unknown} error What the respond function threw.
+ * @typedef {object} ScenarioFailure The first call or child call whose respond or children function threw.
+ * @property {'respond' | 'children'} source The scenario key of the function.
+ * @property {string} callName The call or child call, as a message names it.
+ * @property {unknown} error What the function threw.
  */
 
 /**
- * Answers each agent() call from `respond` and records it. A call after AGENT_CALL_LIMIT earlier calls, a
- * call that gets no usable scripted return, and a call whose respond function throws each throw a
- * SimulationStop and are recorded with no `returned` key. The stop ends the simulation only before the
- * script's promise settles.
+ * Answers each agent() call from `respond` and each child call from `children`, and records it. A call after
+ * AGENT_CALL_LIMIT earlier calls, a call that gets no usable scripted return, and a call whose respond function
+ * throws each throw a SimulationStop and are recorded with no `returned` key. A child call that gets no usable
+ * child outcome, and a child call whose children function throws, each throw a SimulationStop and are recorded
+ * with no `outcome` key. The stop ends the simulation only before the script's promise settles.
  * @param {Respond | undefined} respond
+ * @param {Children | undefined} children
  * @param {number | null} deadCallIndex The index of the call that gets null in place of its scripted return, or null.
  */
-function createCallRecorder(respond, deadCallIndex) {
+function createCallRecorder(respond, children, deadCallIndex) {
   const recorder = {
     /** @type {TraceCall[]} The calls of the trace, in call order. */
     calls: [],
+    /** @type {TraceChildCall[]} The child calls of the trace, in call order. */
+    childCalls: [],
     /** @type {TraceEnd | null} The end of the latest stop, which a call after the script settled may give. */
     stopEnd: null,
-    /** @type {RespondFailure | null} */
-    respondFailure: null,
+    /** @type {ScenarioFailure | null} */
+    scenarioFailure: null,
     /** The count of calls answerCall got. */
     receivedCount: 0,
     /** @type {Set<number>} The index among those calls of each call rejected for options it cannot read. */
@@ -371,7 +422,7 @@ function createCallRecorder(respond, deadCallIndex) {
       try {
         outcome = findCallOutcome(respond, call, recorder.calls, agentCall.schema, deadCallIndex);
       } catch (error) {
-        recorder.respondFailure ??= { call, error };
+        recorder.scenarioFailure ??= { source: 'respond', callName: formatCallName(call), error };
         recorder.calls.push(call);
         throw new SimulationStop();
       }
@@ -382,6 +433,26 @@ function createCallRecorder(respond, deadCallIndex) {
       }
       recorder.calls.push({ ...call, returned: outcome.returned });
       return outcome.returned;
+    },
+    /** @param {import('./run-simulation.js').ChildCall} simulationChildCall */
+    answerChildCall: (simulationChildCall) => {
+      const childCall = convertChildCall(simulationChildCall, recorder.childCalls.length);
+      let result = null;
+
+      try {
+        result = findChildOutcome(children, childCall, recorder.childCalls);
+      } catch (error) {
+        recorder.scenarioFailure ??= { source: 'children', callName: formatChildCallName(childCall), error };
+        recorder.childCalls.push(childCall);
+        throw new SimulationStop();
+      }
+      if (result.kind === 'stopped') {
+        recorder.stopEnd = { kind: 'stopped', reason: result.reason, message: result.message, childCall: childCall.index };
+        recorder.childCalls.push(childCall);
+        throw new SimulationStop();
+      }
+      recorder.childCalls.push({ ...childCall, outcome: result.outcome });
+      return result.outcome;
     },
   };
 
@@ -425,19 +496,30 @@ function convertCall(agentCall, index) {
     index,
     label,
     prompt: convertToText(prompt),
-    opts: copyOptions(opts),
+    opts: copyToJson(opts),
     group: copyGroupStamp(group),
     phase,
   };
 }
 
 /**
- * @param {unknown} opts
- * @returns {unknown} The JSON copy, or null when JSON gives no text for the options or cannot hold them.
+ * @param {import('./run-simulation.js').ChildCall} simulationChildCall Args of the script's realm.
+ * @param {number} index
+ * @returns {Omit<TraceChildCall, 'outcome'>}
  */
-function copyOptions(opts) {
+function convertChildCall(simulationChildCall, index) {
+  const { name, scriptPath, args } = simulationChildCall;
+
+  return args === undefined ? { index, name, scriptPath } : { index, name, scriptPath, args: copyToJson(args) };
+}
+
+/**
+ * @param {unknown} value Options or args of the script's realm.
+ * @returns {unknown} The JSON copy, or null when JSON gives no text for the value or cannot hold it.
+ */
+function copyToJson(value) {
   try {
-    const text = JSON.stringify(opts);
+    const text = JSON.stringify(value);
     return text === undefined ? null : JSON.parse(text);
   } catch {
     return null;
@@ -453,12 +535,11 @@ function isScriptObject(value) {
 }
 
 /**
- * @param {Omit<TraceCall, 'returned'>} call
- * @param {unknown} error What the respond function threw.
+ * @param {ScenarioFailure} scenarioFailure
  * @returns {Promise<UsageError>}
  */
-async function createRespondFailure(call, error) {
-  const failure = new UsageError(`The scenario's respond threw at ${formatCallName(call)}. ${await formatErrorCause(error)}`);
+async function createScenarioFailure({ source, callName, error }) {
+  const failure = new UsageError(`The scenario's ${source} threw at ${callName}. ${await formatErrorCause(error)}`);
 
   failure.cause = error;
   return failure;

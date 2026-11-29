@@ -17,7 +17,7 @@ const DEAD_TEXT = 'With call 0 (label "review:1") of the scenario "a" dead';
 function createTrace(end, logs = [], returns = ['ok']) {
   const calls = returns.map((returned, index) => ({ index, label: `review:${index + 1}`, prompt: '', opts: null, group: null, phase: null, returned }));
 
-  return /** @type {any} */ ({ end, calls, logs });
+  return /** @type {any} */ ({ end, calls, childCalls: [], logs, events: calls.map(({ index }) => ({ kind: 'call', index })) });
 }
 
 /**
@@ -127,6 +127,19 @@ describe('buildSweep', () => {
     assert.deepEqual(repeating.findings, []);
     assert.deepEqual(otherReturn.findings.map(({ rule, message }) => [rule, message]), [['dead-agent-diverged', 'With call 1 (label "review:2") of the scenario "a" dead, the sweep simulation of the role "review" does not make call 0 (label "review:1") as the scenario\'s own simulation makes it, so the sweep tests no death of the role']]);
     assert.match(sweepLater(otherLabel).findings[0].message, /does not make call 1 \(label "review:2"\) as/);
+  });
+
+  it('gives dead-agent-diverged for a sweep simulation whose child call before the dead call has another outcome', () => {
+    const withChild = (value) => {
+      const trace = createTrace(RETURNED_DONE);
+
+      return { ...trace, childCalls: [{ index: 0, name: 'd', scriptPath: null, outcome: { kind: 'returned', value } }], events: [{ kind: 'child', index: 0 }, ...trace.events] };
+    };
+    const own = withChild(0);
+    const sweepOf = (value) => ({ ...withChild(value), calls: createSweepTrace(RETURNED_DONE).calls });
+
+    assert.deepEqual(readFindings({ endTexts: ['done'] }, own, sweepOf(0)), []);
+    assert.deepEqual(readFindings({ endTexts: ['done'] }, own, sweepOf(1)), [['dead-agent-diverged', `${DEAD_TEXT}, the sweep simulation of the role "review" does not make child call 0 (name "d") as the scenario's own simulation makes it, so the sweep tests no death of the role`]]);
   });
 
   it('gives one dead-agent-end-missing per end text the end does not hold, compared as written, with each form of the end', () => {

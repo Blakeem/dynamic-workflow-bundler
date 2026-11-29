@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { simulate, validate } from 'dynamic-workflow-bundler';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
@@ -15,6 +16,8 @@ import { writeSizedFile } from './support/write-sized-file.js';
 
 const INVALID_SCHEMA_START = 'agent({schema}) received an invalid JSON Schema: ';
 const schemaProbe = JSON.parse(await readFile(new URL('./fixtures/runtime/schema-probe.measured.json', import.meta.url), 'utf8'));
+const CHILD_PROBE_FOLDER = new URL('./fixtures/runtime/child-probe/', import.meta.url);
+const childProbes = JSON.parse(await readFile(new URL('child-probes.measured.json', CHILD_PROBE_FOLDER), 'utf8'));
 const temporaryFolders = [];
 after(async () => {
   for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
@@ -48,6 +51,26 @@ async function simulateScript(script, scenario = undefined) {
 }
 
 /**
+ * Gives each child call of the child probes the outcome that its child script gave on the runtime.
+ * @param {Omit<import('../src/simulate.js').TraceChildCall, 'outcome'>} childCall
+ * @returns {unknown}
+ */
+function answerProbeChild(childCall) {
+  const target = childCall.scriptPath ?? childCall.name;
+  const { args } = childCall;
+  const isObjectArgs = args !== null && typeof args === 'object';
+
+  // The JSON copy of what c-return.js returns for its args, which reach it unfrozen.
+  if (target.endsWith('/c-return.js')) {
+    const echo = args === undefined ? {} : { echo: args };
+    return { returns: { ...echo, typeofArgs: typeof args, argsFrozen: isObjectArgs ? false : null, argsProto: isObjectArgs ? !Array.isArray(args) : null, big: 5, nan: null, list: [1, null, 3], date: { inner: [true, null] } } };
+  }
+  if (target.endsWith('/c-throw.js')) return { throws: { name: 'TypeError', message: 'child boom' } };
+  if (target.endsWith('/c2-throws.js') && args.kind === 'custom') return { throws: { name: 'ChildError', message: 'custom boom' } };
+  return { returns: undefined };
+}
+
+/**
  * @param {string} name
  * @param {import('../src/simulate.js').Scenario} [scenario]
  */
@@ -77,6 +100,10 @@ describe('simulate options', () => {
     await rejectScenario({ respond: ['x'] }, 'The scenario respond must be an object keyed by label prefix, or a function');
     await rejectScenario({ respond: 'x' }, 'The scenario respond must be an object keyed by label prefix, or a function');
     await rejectScenario({ respond: new Map([['review', 'pass']]) }, 'The scenario respond must be an object keyed by label prefix, or a function');
+    for (const children of [[{ returns: 1 }], 'docs', null, new Map([['docs', { returns: 1 }]])]) {
+      await rejectScenario({ children }, 'The scenario children must be an object keyed by the end of a target, or a function');
+    }
+    await rejectScenario([], 'simulate() takes scenario, an object of name, args, respond, children and budget');
     await rejectScenario({ budget: 5 }, 'The scenario budget must be an object of total, spent and spentPerCall');
     await rejectScenario({ budget: { totl: 5 } }, 'The scenario budget takes no key totl');
     for (const total of ['5', Number.NaN, -1]) {
@@ -125,6 +152,7 @@ describe('the trace', () => {
         { index: 1, label: 'plan loader', prompt: 'Plan the loader', opts: { label: 'plan loader' }, group: { group: 0, item: 1, stage: 0 }, phase: 'Plan', returned: plans[1] },
         { index: 2, label: 'plan writer', prompt: 'Plan the writer', opts: { label: 'plan writer' }, group: { group: 0, item: 2, stage: 0 }, phase: 'Plan', returned: plans[2] },
       ],
+      childCalls: [],
       groups: [{ kind: 'parallel', items: 3, stages: 1, parent: null, beforeCall: 0 }],
       phases: [{ title: 'Plan', beforeCall: 0 }],
       logs: ['plans: 3'],
@@ -566,6 +594,146 @@ describe('a scripted return against the schema of its call', () => {
 
     assert.deepEqual(first.end, { kind: 'returned', value: { b: 1 } });
     assert.deepEqual(second.end, { kind: 'returned', value: { a: 1 } });
+  });
+});
+
+describe('a child call', () => {
+  const docsBody = [
+    'let docs = null',
+    'try {',
+    "  docs = await workflow('gather-docs', { topic: args.topic })",
+    '} catch (error) {',
+    '  return { caught: `${error.name}: ${error.message}` }',
+    '}',
+    'return { count: docs.ok ? 1 : 0 }',
+  ].join('\n');
+  const gatherDocs = { index: 0, name: 'gather-docs', scriptPath: null, args: { topic: 'parsers' } };
+
+  it('gives the script the value that children scripts for it, and records the child call', async () => {
+    const script = await writeScript('gather-docs.js', docsBody);
+    const trace = await simulateScript(script, { args: { topic: 'parsers' }, children: { 'gather-docs': { returns: { ok: true } } } });
+
+    assert.deepEqual(trace.end, { kind: 'returned', value: { count: 1 } });
+    assert.deepEqual(trace.childCalls, [{ ...gatherDocs, outcome: { kind: 'returned', value: { ok: true } } }]);
+    assert.deepEqual([trace.calls, trace.events], [[], [{ kind: 'child', index: 0 }]]);
+  });
+
+  it('rejects the call with the error that children scripts, which a catch block reaches', async () => {
+    const script = await writeScript('gather-docs-throws.js', docsBody);
+    const trace = await simulateScript(script, { args: { topic: 'parsers' }, children: { 'gather-docs': { throws: { name: 'TypeError', message: 'no docs' } } } });
+
+    assert.deepEqual(trace.end, { kind: 'returned', value: { caught: 'TypeError: no docs' } });
+    assert.deepEqual(trace.childCalls, [{ ...gatherDocs, outcome: { kind: 'threw', name: 'TypeError', message: 'no docs' } }]);
+  });
+
+  it('records a child that returned undefined with no value, and ends with the name of a thrown child error the script throws again', async () => {
+    const body = "const first = await workflow({ scriptPath: './first.js' })\nlog(typeof first)\nawait workflow('second')";
+    const trace = await simulateScript(await writeScript('undefined-child.js', body), { children: { 'first.js': { returns: undefined }, second: { throws: { message: 'gone' } } } });
+
+    assert.deepEqual(trace.childCalls, [
+      { index: 0, name: null, scriptPath: './first.js', outcome: { kind: 'returned' } },
+      { index: 1, name: 'second', scriptPath: null, outcome: { kind: 'threw', name: 'Error', message: 'gone' } },
+    ]);
+    assert.deepEqual([trace.logs, trace.end], [['undefined'], { kind: 'threw', name: 'Error', message: 'gone', frames: [] }]);
+  });
+
+  it('stops at a child call that gets no usable child outcome, which a catch block does not reach', async () => {
+    const script = await writeScript('gather-docs-stops.js', docsBody);
+    const unanswered = await simulateScript(script, { args: { topic: 'parsers' } });
+    const wrongType = await simulateScript(script, { args: { topic: 'parsers' }, children: { docs: { ok: true } } });
+
+    assert.deepEqual(unanswered.end, {
+      kind: 'stopped',
+      reason: 'child-unanswered',
+      message: "No key of children matches child call 0 (name \"gather-docs\"). Add a key that the target ends with, or the key ''",
+      childCall: 0,
+    });
+    assert.deepEqual(unanswered.childCalls, [gatherDocs]);
+    assert.deepEqual([wrongType.end.kind, wrongType.end.reason, wrongType.childCalls], ['stopped', 'child-wrong-type', [gatherDocs]]);
+  });
+
+  it('records the args as the child gets them, a JSON copy, absent for none and null for args JSON cannot hold', async () => {
+    const body = [
+      "await workflow('none')",
+      "await workflow('function', () => 1)",
+      "await workflow('copied', { kept: 1, dropped() {}, map: new Map([[1, 2]]), list: [1, , NaN] })",
+      "await workflow('big', { big: 1n })",
+      "await workflow('symbol', Symbol('s'))",
+    ].join('\n');
+    const trace = await simulateScript(await writeScript('child-args.js', body), { children: { '': { returns: null } } });
+
+    assert.deepEqual(trace.childCalls.map((childCall) => [childCall.name, Object.hasOwn(childCall, 'args') ? childCall.args : 'absent']), [
+      ['none', 'absent'],
+      ['function', 'absent'],
+      ['copied', { kept: 1, map: {}, list: [1, null, null] }],
+      ['big', null],
+      ['symbol', null],
+    ]);
+  });
+
+  it('rejects a call whose args hold a cycle with the TypeError of the runtime, and records no child call for it', async () => {
+    const body = "const loop = {}\nloop.self = loop\ntry { await workflow('loop', loop) } catch (error) { return `${error.name}: ${error.message} ${error instanceof TypeError}` }";
+    const trace = await simulateScript(await writeScript('child-cycle.js', body), { children: { '': { returns: 1 } } });
+
+    assert.deepEqual([trace.end, trace.childCalls, trace.events], [{ kind: 'returned', value: 'TypeError: JSON.stringify cannot serialize cyclic structures. true' }, [], []]);
+  });
+
+  it('records the events of a script that logs, calls an agent and calls a child in the order it made them, and adds nothing to the budget', async () => {
+    const body = "log('start')\nconst plan = await agent('Plan', { label: 'plan' })\nconst docs = await workflow('docs', plan)\nphase('Build')\nreturn { docs, spent: budget.spent() }";
+    const scenario = { respond: { plan: 'the plan' }, children: { docs: (childCall) => ({ returns: `docs for ${childCall.args}` }) }, budget: { total: 100, spent: 0, spentPerCall: 10 } };
+    const trace = await simulateScript(await writeScript('child-events.js', body), scenario);
+
+    assert.deepEqual(trace.end, { kind: 'returned', value: { docs: 'docs for the plan', spent: 10 } });
+    assert.deepEqual(trace.events, [{ kind: 'log', index: 0 }, { kind: 'call', index: 0 }, { kind: 'child', index: 0 }, { kind: 'phase', index: 0 }]);
+    assert.deepEqual([trace.calls.length, trace.phases], [1, [{ title: 'Build', beforeCall: 1 }]]);
+  });
+
+  it('ignores a stop at a child call made after the script settled, and records it with no outcome', async () => {
+    const body = "Promise.resolve().then(() => workflow('late'))\nreturn 'done'";
+    const trace = await simulateScript(await writeScript('late-child.js', body));
+
+    assert.deepEqual([trace.end, trace.childCalls, trace.events], [{ kind: 'returned', value: 'done' }, [{ index: 0, name: 'late', scriptPath: null }], [{ kind: 'child', index: 0 }]]);
+  });
+
+  it('rejects with a UsageError that names the child call when a children function throws', async () => {
+    const script = await writeScript('child-function-throws.js', docsBody);
+
+    await assert.rejects(simulate({ script, scenario: { args: { topic: 'parsers' }, children: () => { throw new Error('No outcome written.'); } } }), {
+      name: 'UsageError',
+      message: 'The scenario\'s children threw at child call 0 (name "gather-docs"). No outcome written',
+    });
+  });
+});
+
+describe(`child-probes.measured.json, as Claude Code ${childProbes.measuredOn} ran it`, () => {
+  const probeArgs = { dir: '<dir>' };
+  const scenario = { args: probeArgs, children: answerProbeChild };
+  const runs = new Map();
+  const simulateProbe = (probe) => {
+    if (!runs.has(probe)) runs.set(probe, simulateScript(fileURLToPath(new URL(`${probe}.js`, CHILD_PROBE_FOLDER)), scenario));
+    return runs.get(probe);
+  };
+  const cases = [
+    ['workflow-probe', ['workflow return type', 'child throws error', 'parallel children', 'args circular', 'scriptPath number']],
+    ['workflow-probe-2', ['child throws custom', 'order of a child start']],
+  ];
+
+  for (const [probe, keys] of cases) {
+    for (const key of keys) {
+      it(`gives the runtime's outcome for "${key}" of ${probe}.js`, async () => {
+        const { end } = await simulateProbe(probe);
+
+        assert.equal(end.kind, 'returned');
+        assert.equal(end.value.facts[key], childProbes.probes[probe].facts[key]);
+      });
+    }
+  }
+
+  it('gives the first six answers of "return value realm" of workflow-probe.js, since a child value of another realm is no instance of the script\'s Object or Array', async () => {
+    const { end } = await simulateProbe('workflow-probe');
+    const answers = (text) => JSON.parse(text.slice('ok: '.length)).slice(0, 6);
+
+    assert.deepEqual(answers(end.value.facts['return value realm']), answers(childProbes.probes['workflow-probe'].facts['return value realm']));
   });
 });
 
