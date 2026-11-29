@@ -196,7 +196,22 @@ The rules were measured on Claude Code 2.1.332, and a rule may differ on another
 
 The command reads one argument, the schema of an `agent()` call, for `schema-api-refused`. It does not check the other arguments of `agent`, the arguments of `parallel`, `pipeline`, `phase`, `log` and `workflow`, the script's return value, or the 30 second limit on code that does not yield. Each depends on values that exist only when the script runs. A rule reads the direct form of the code only. So `Date.now()` gets a finding, and `const { now } = Date; now()` or `(0, eval)('1')` gets none, although each throws. The clock and random rules report each place that names `Date.now` or `Math.random`, called there or not, since the function throws wherever it is called.
 
-`schema-api-refused` reads a call of `agent` when the script does not declare `agent`, the first argument is no spread and the second argument is an object literal. The last `schema` key of that object gives the schema. The rule reads the schema when it is an object literal there, or a name that resolves to a `const` that gives that one name an object literal with no destructuring. The rule reads the last `anyOf`, `oneOf` or `allOf` key of each name at the root of that literal when its value is an array literal that holds an item that is no spread, since another value may be `undefined` or break the runtime's own check. The finding sits at the first key it reads, and a literal that several calls pass gets one finding. The rule reads the literal as the script writes it, so a key that the script deletes or changes before the call does not change the finding. A key that a later spread or computed key may replace is not read. A literal gets no finding when its source shows a root `type` other than `'object'`, with no `type` key and no spread or computed key that may give one, or with a last `type` key that no spread or computed key follows and whose value the source shows is not the string `'object'`, such as another string, an array or an object, since `agent()` throws for such a schema before any agent starts. The rule checks no other rule of the schema, which `agent()` checks when the call runs. So a schema that a function call, a member such as `args.schema`, a `let`, a parameter or an `import` gives gets no finding, and neither does a keyword under a property. [`dwfb simulate`](#dwfb-simulate) stops at a call whose schema the rule cannot read when a scenario gives the call an object.
+`schema-api-refused` reads source text and runs no code. It reads a call of `agent` when the script does not declare `agent`, the first argument is no spread and the second argument is an object literal. The last `schema` key of that object gives the schema. The rule reads a schema that the script writes in one of two forms:
+
+- An object literal at the `schema` key, such as `agent(prompt, { schema: { type: 'object', anyOf: [...] } })`.
+- A name at the `schema` key that resolves to a `const` that gives that one name an object literal with no destructuring.
+
+A schema literal gets a finding when a key `anyOf`, `oneOf` or `allOf` at its root has an array literal with 1 or more items that are no spread as its value. The rule reads the last key of each name. The finding sits at the first key it reads, and a literal that several calls pass gets one finding.
+
+The rule gives no finding where the source does not show that the keyword reaches the API:
+
+- A schema that a function call, a member such as `args.schema`, a `let`, a parameter or an `import` gives.
+- A `schema` key or a keyword that a later spread or computed key may replace.
+- A keyword whose value is no array literal, since the value may be `undefined` or break the runtime's own check.
+- A literal whose root `type` the source shows is not `'object'`, since `agent()` throws for such a schema before any agent starts. That is a literal with no `type` key, spread or computed key. It is also a literal whose last `type` key has a value that the source shows is not the string `'object'`, such as another string, an array or an object, with no spread or computed key after it.
+- A keyword under a property, which the API takes.
+
+The rule reads the literal as the script writes it. So a key that the script deletes or changes before the call does not change the finding. The rule checks no other rule of the schema, which `agent()` checks when the call runs. [`dwfb simulate`](#dwfb-simulate) stops at a call whose schema the rule cannot read when a scenario gives the call an object.
 
 ## dwfb simulate
 
