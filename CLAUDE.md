@@ -67,7 +67,7 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | dead agent | An agent that ended with no output, for which `agent()` returns `null`. |
 | dead call | The one call of a sweep simulation that gets `null` in place of its scripted return. |
 | sweep | One simulation per role of a script with one call of the role dead, which checks that the script shows the death as the directives of the role say. The sweep simulation is that simulation, and the scenario's own simulation is the one with no dead call. |
-| probe script | The workflow script that `dwfb probe` writes. It starts no agent and returns facts about the runtime that runs it. |
+| probe script | The workflow script that `dwfb probe` writes. It returns facts about the runtime that runs it, and it starts no agent on the Claude Code version this tool simulates. |
 | fact | One named observation of the runtime that a probe script returns, as a text. |
 | probe report | The object that a run of the probe script returns: its version and its facts. |
 | end text | The text a simulation ends with: the `status` of the object it returns, `''` for none, or `<name>: <message>` of the error it throws. It holds a `// @dead-agent-end` text when that text is part of it, compared as written. |

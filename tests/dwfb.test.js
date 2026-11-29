@@ -2628,7 +2628,7 @@ describe('dwfb probe', () => {
   });
 
   it('is listed in the main usage between map and simulate', () => {
-    assert.match(runCommand(['--help']).stdout, /\n {2}map [^]*\n {2}probe \(--out <file> \| --check <report>\)\n {35}Write a workflow script that starts no agent and returns facts about\n {35}the runtime[^]*\n {2}simulate /);
+    assert.match(runCommand(['--help']).stdout, /\n {2}map [^]*\n {2}probe \(--out <file> \| --check <report>\)\n {35}Write a workflow script that returns facts about the runtime, or report\n {35}each fact[^]*\n {2}simulate /);
   });
 });
 

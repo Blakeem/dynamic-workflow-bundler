@@ -1,4 +1,4 @@
-export const meta = { name: 'dwfb-runtime-probe', description: 'Reports how the Workflow runtime behaves, for dwfb probe --check. Starts no agent.' }
+export const meta = { name: 'dwfb-runtime-probe', description: 'Reports how the Workflow runtime behaves, for dwfb probe --check. Starts no agent on the Claude Code version that dwfb simulates.' }
 const facts = {}
 const read = (holder, key) => holder[key]
 const Clock = read(globalThis, 'Date')

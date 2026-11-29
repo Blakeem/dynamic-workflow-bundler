@@ -43,8 +43,8 @@ const PROBE_OPTION_KEYS = new Set(['out', 'report']);
  */
 
 /**
- * With `out`, writes the probe script, a workflow script that starts no agent and returns facts about the
- * runtime that runs it. With `report`, compares the facts of a run of the probe script with the facts that a
+ * With `out`, writes the probe script, a workflow script that returns facts about the runtime that
+ * runs it. With `report`, compares the facts of a run of the probe script with the facts that a
  * simulation of it gives, with the text of `globals: own names` that the runtime's own global names give. Prints
  * nothing.
  * Rejects with a UsageError for options of another shape, for an `out` that ends in a path separator or a `.`

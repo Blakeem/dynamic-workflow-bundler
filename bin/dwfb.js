@@ -30,9 +30,8 @@ Commands:
                                    Run a workflow script against each scenario of a scenarios file, with
                                    no model call, and write the flow map of every path they reach.
   probe (--out <file> | --check <report>)
-                                   Write a workflow script that starts no agent and returns facts about
-                                   the runtime, or report each fact of its result that differs from what
-                                   this tool simulates.
+                                   Write a workflow script that returns facts about the runtime, or report
+                                   each fact of its result that differs from what this tool simulates.
   simulate [<script>] [--scenarios <file>]
                                    Run a workflow script against each scenario of a scenarios file, with
                                    no model call, and print how each simulation ended.

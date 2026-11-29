@@ -32,7 +32,7 @@ Status is one of `planned`, `building` or `done`.
 |---|---|---|---|---|
 | 0.0.5 | Schema-valid returns | `dwfb simulate` | Refuse a call schema that the runtime refuses. Stop at a scripted return that breaks the schema of its call. Stop at an object for a call whose schema the API refuses. Make a return that passes a schema with `createReturn()`. | done |
 | 0.0.6 | Dead-agent sweep | `dwfb sweep` | Make one call of each role dead in turn. Report each role whose death the script does not show as its directive says. | done |
-| 0.0.7 | Runtime probe | `dwfb probe` | Write a workflow script that starts no agent and returns facts about the installed runtime. Report each fact that differs from what this tool simulates. | building |
+| 0.0.7 | Runtime probe | `dwfb probe` | Write a workflow script that returns facts about the installed runtime. Report each fact that differs from what this tool simulates. | building |
 | 0.0.8 | Child workflows | `dwfb simulate` | Simulate a `workflow()` call by running the child script inside the same simulation. | planned |
 
 ## Version 0.1.0: first release on npm
