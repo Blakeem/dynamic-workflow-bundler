@@ -9,6 +9,7 @@ import { findLineOrigin } from './expand-parts.js';
 import { findDifferentLine } from './find-different-line.js';
 import { createFinding } from './finding.js';
 import { isObject } from './is-object.js';
+import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { joinModules } from './join-modules.js';
 import { linkModules } from './link-modules.js';
 import { loadSources, MISSING_FILE_CODES } from './load-sources.js';
@@ -23,6 +24,9 @@ import { writeScript } from './write-script.js';
 
 // A misspelled key such as `Write` would otherwise be dropped, and the build would write `out`.
 const BUILD_OPTION_KEYS = new Set(['entry', 'out', 'banner', 'write', 'check', 'validate']);
+
+/** The message of the source-too-deep finding for a built script that V8's compile overflows on. */
+const SCRIPT_COMPILE_DEPTH_MESSAGE = 'The built script nests code deeper than the build can read';
 
 /**
  * @typedef {object} BuildOptions
@@ -141,7 +145,8 @@ export async function buildMappedScript(options = /** @type {BuildOptions} */ ({
     return { ...position, file: position.file === null ? null : formatSourcePath(position.file) };
   };
 
-  compileBuiltScript(script, metaEnd);
+  const compileFinding = compileBuiltScript(script, metaEnd, entryFile);
+  if (compileFinding !== null) return createFailedBuild(sourcePaths, [formatFindingPath(compileFinding)]);
   // sortFindings orders by real path, so the contract findings take joinModules' real-path mapper.
   const contractFindings = validate ? checkBuiltScript(script, scriptByteCount, entryFile, joined.findSourcePosition) : [];
   if (contractFindings.length > 0) return createFailedBuild(sourcePaths, sortFindings(contractFindings, sourceFiles).map(formatFindingPath));
@@ -217,17 +222,26 @@ async function readFileStart(file, byteCount) {
 
 /**
  * Every source of the script passed its checks, so a built script that does not compile is a defect of
- * this tool, not of a source.
+ * this tool, not of a source. V8's compile can still run out of stack on code that acorn reads, and it
+ * gives no place, so its source-too-deep finding names the entry.
  * @param {string} script
  * @param {number} metaEnd The offset just after the meta statement.
+ * @param {string} entryFile The entry's real path.
+ * @param {(script: string, metaEnd: number) => void} [compile] Replaced only by a test, since the depth that
+ *   overflows V8's compile and not acorn's parse shifts from run to run.
+ * @returns {Finding | null} The source-too-deep finding at line 1, column 1 of the entry, or null when the
+ *   script compiles.
  */
-export function compileBuiltScript(script, metaEnd) {
+export function compileBuiltScript(script, metaEnd, entryFile, compile = compileScript) {
   try {
-    compileScript(script, metaEnd);
+    compile(script, metaEnd);
   } catch (error) {
+    if (isStackOverflowError(error)) return createFinding('source-too-deep', SCRIPT_COMPILE_DEPTH_MESSAGE, entryFile, '', 0);
     if (!(error instanceof SyntaxError)) throw error;
     throw new Error(`The built script does not compile, which is a defect in dynamic-workflow-bundler. ${error.message}`, { cause: error });
   }
+
+  return null;
 }
 
 /**

@@ -13,6 +13,7 @@ import { FIXES } from '../src/finding.js';
 import { PARSE_OPTIONS } from '../src/parse-source.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { runBuiltScript } from './support/run-built-script.js';
+import { writeCompileOverflowEntry } from './support/write-compile-overflow-entry.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
@@ -445,6 +446,36 @@ describe('build of text files, JSON files and parts', () => {
     const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), write: false });
 
     assert.deepEqual(result.findings.map((finding) => `${finding.rule} ${finding.file.split('/').at(-1)}:${finding.line}:${finding.column}`), ['source-too-deep part.js:2:18']);
+  });
+
+  it('reports source-too-deep at line 1, column 1 of the entry for a script V8 cannot compile, with check and validate on or off', async () => {
+    const folder = await makeTemporaryFolder();
+    const entry = join(folder, 'entry.js');
+    const out = join(folder, 'out.js');
+    await writeCompileOverflowEntry(entry);
+    const entryPath = formatForwardSlashes(relative(await realpath(process.cwd()), await realpath(entry)));
+
+    const result = await build({ entry, out });
+    const checkResult = await build({ entry, out, check: true });
+    const unvalidatedResult = await build({ entry, out, validate: false });
+
+    assert.deepEqual(checkResult, result);
+    assert.deepEqual(unvalidatedResult, result);
+    assert.deepEqual(result, {
+      ok: false,
+      status: 'failed',
+      script: null,
+      sources: [entryPath],
+      findings: [{
+        rule: 'source-too-deep',
+        message: 'The built script nests code deeper than the build can read',
+        fix: FIXES['source-too-deep'],
+        file: entryPath,
+        line: 1,
+        column: 1,
+      }],
+    });
+    assert.ok(!(await readdir(folder)).includes('out.js'));
   });
 
   it('reports an import that reads a text file of this build as a module', async () => {
@@ -1177,10 +1208,27 @@ describe('compileBuiltScript', () => {
   it('reports a built script that does not compile as a defect of the tool, with the syntax error as its cause', () => {
     const meta = 'export const meta = { name: "p", description: "d" };';
 
-    assert.doesNotThrow(() => compileBuiltScript(`${meta}\nreturn 1;`, meta.length));
+    assert.equal(compileBuiltScript(`${meta}\nreturn 1;`, meta.length, '/work/entry.js'), null);
     assert.throws(
-      () => compileBuiltScript(`${meta}\nexport {};`, meta.length),
+      () => compileBuiltScript(`${meta}\nexport {};`, meta.length, '/work/entry.js'),
       (error) => /^The built script does not compile, which is a defect in dynamic-workflow-bundler\. /.test(error.message) && error.cause instanceof SyntaxError,
     );
+  });
+
+  it('reports source-too-deep at line 1, column 1 of the entry when the compile overflows the stack, and throws any other error', () => {
+    const overflowCompile = () => {
+      throw new RangeError('Maximum call stack size exceeded');
+    };
+    const otherError = new RangeError('Invalid array length');
+
+    assert.deepEqual(compileBuiltScript('', 0, '/work/entry.js', overflowCompile), {
+      rule: 'source-too-deep',
+      message: 'The built script nests code deeper than the build can read',
+      fix: FIXES['source-too-deep'],
+      file: '/work/entry.js',
+      line: 1,
+      column: 1,
+    });
+    assert.throws(() => compileBuiltScript('', 0, '/work/entry.js', () => { throw otherError; }), (error) => error === otherError);
   });
 });

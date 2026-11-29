@@ -7,6 +7,7 @@ import { build, locate } from 'dynamic-workflow-bundler';
 import { formatCommandPath } from '../src/build-command.js';
 import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
+import { writeCompileOverflowEntry } from './support/write-compile-overflow-entry.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
 const ENTRY_TEXT = [
@@ -416,6 +417,18 @@ describe('locate', () => {
 
     assert.equal((await locate({ script, line: 1, entry })).ok, true);
     assert.equal((await locate({ script, line: 1, entry: join(folder, 'copy', 'entry.js') })).findings[0].rule, 'script-stale');
+  });
+
+  it('gives the build\'s source-too-deep finding on the entry for an entry whose built script V8 cannot compile', async () => {
+    const { folder, entry, script } = await writeBuiltFixture();
+    await writeCompileOverflowEntry(entry);
+
+    const result = await locate({ script, line: 1, entry });
+
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.findings.map((finding) => [finding.rule, finding.message, finding.file, finding.line, finding.column]), [
+      ['source-too-deep', 'The built script nests code deeper than the build can read', formatPath(folder, 'entry.js'), 1, 1],
+    ]);
   });
 
   it('rejects a missing script, a folder, a line or column that is not a whole number of 1 or more or lies past the script, and options of another shape', async () => {

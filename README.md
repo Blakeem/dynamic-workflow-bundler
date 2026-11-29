@@ -74,7 +74,7 @@ These export forms work in a module:
 
 A source that uses another form, such as `export let`, `export * from` or `import()`, stops the build with a finding. An import cycle also stops the build. So does a specifier that names a folder, such as `./` or `./lib/`. So does a direct `eval` call in a module, since in the built script the call can read the entry's names. So does a source that is not valid UTF-8. So does a source larger than 2,097,152 bytes, with the finding `source-too-large`. So does an entry larger than 2,097,152 bytes with its parts, and so do sources whose built script is larger than 2,097,152 bytes, each with the finding `script-too-large` on the entry. A variable name that starts with `__wRg$` stops the build with the finding `runtime-reserved-name`, since the runtime refuses it.
 
-The build then runs the contract check, which checks the built script against the rules that [`dwfb validate`](#dwfb-validate) lists. Each finding of the contract check names the source file, line and column that the code comes from. A built script larger than 524,288 bytes gets the finding `script-too-large` on the entry. `--no-validate` skips the contract check, and the build still stops a source with the finding `runtime-reserved-name`. Use `--no-validate` when a runtime newer than Claude Code 2.1.332 allows what a rule reports.
+The build then runs the contract check, which checks the built script against the rules that [`dwfb validate`](#dwfb-validate) lists. Each finding of the contract check names the source file, line and column that the code comes from. A built script larger than 524,288 bytes gets the finding `script-too-large` on the entry. `--no-validate` skips the contract check, and the build still stops with the finding `runtime-reserved-name` or `source-too-deep`. Use `--no-validate` when a runtime newer than Claude Code 2.1.332 allows what a rule reports.
 
 A finding prints as `<file>:<line>:<column> <rule id> <what is wrong>. <how to fix it>.`, and the build writes nothing.
 
@@ -175,7 +175,7 @@ The command reads a script as the runtime does. A byte sequence that is not vali
 |---|---|
 | `script-too-large` | Refuses a script file larger than 524,288 bytes. |
 | `syntax-error` | Refuses a script that does not parse. |
-| `source-too-deep` | No runtime rule. The code is nested deeper than dwfb can read, so dwfb cannot check it. When the parser cannot read the code, the finding is placed at line 1, column 1 of the file that holds the code. |
+| `source-too-deep` | No runtime rule. The code is nested deeper than dwfb can read, so dwfb cannot check it. When the parser cannot read the code, the finding is placed at line 1, column 1 of the file that holds the code. When `dwfb build` cannot compile the nested code of the built script, the finding is placed at line 1, column 1 of the entry. |
 | `meta-not-first` | Refuses a script whose first statement is not `export const meta = { ... }`. |
 | `meta-not-literal` | Refuses a meta object that holds a value other than a literal, or a key named `__proto__`, `constructor` or `prototype`. |
 | `meta-name-invalid` | Refuses a meta object whose `name` is not a string of 1 or more characters. |
