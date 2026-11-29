@@ -2609,6 +2609,29 @@ describe('dwfb sweep', () => {
   });
 });
 
+describe('dwfb probe', () => {
+  const README_SECTION_HEADING = '\n## dwfb probe\n';
+  const README_RUN_PATTERN = /^\$ dwfb (?<args>probe [^\n]*)\n(?<output>[^]*?)```$/m;
+  const MEASURED_REPORT = join(FIXTURES, 'runtime', 'runtime-probe.measured.json');
+
+  it('prints what the README section on dwfb probe shows, for the measured report with one fact changed', async () => {
+    const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+    const run = README_RUN_PATTERN.exec(sliceMarkdownSection(readme, README_SECTION_HEADING))?.groups;
+    const measured = JSON.parse(await readFile(MEASURED_REPORT, 'utf8'));
+    const folder = await makeTemporaryFolder();
+
+    assert.ok(run !== undefined, 'The README section on dwfb probe shows no $ dwfb probe command');
+    assert.equal(measured.result.facts['names: setTimeout id'], 'ok: number');
+    measured.result.facts['names: setTimeout id'] = 'ok: object';
+    await writeFile(join(folder, 'probe-report.json'), JSON.stringify(measured));
+    assert.deepEqual(runCommand(run.args.split(' '), folder), { status: 1, stdout: run.output, stderr: '' });
+  });
+
+  it('is listed in the main usage between map and simulate', () => {
+    assert.match(runCommand(['--help']).stdout, /\n {2}map [^]*\n {2}probe \(--out <file> \| --check <report>\)\n {35}Write a workflow script that starts no agent and returns facts about\n {35}the runtime[^]*\n {2}simulate /);
+  });
+});
+
 describe('dwfb validate', () => {
   const META = "export const meta = { name: 'p', description: 'd' };\n";
   const CLOCK_SCRIPT = `${META}\nconst started = Date.now();\nreturn started;\n`;
