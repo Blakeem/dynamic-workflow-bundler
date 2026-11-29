@@ -78,7 +78,7 @@ export const FIXES = Object.freeze({
   'phase-unlisted': 'Add the phase to meta.phases, or correct the title that the script gives',
   'dead-agent-misplaced': 'Put it alone on the line above the line that holds the label key of a role, with only other // @dead-agent-end and // @dead-agent-log comment lines between, or remove it',
   'dead-agent-no-text': 'Add the text that the script shows when an agent of the role dies',
-  'dead-agent-unmarked': 'Put // @dead-agent-end <text> or // @dead-agent-log <text> on the line above its label, with a text that the end or a new log line of the sweep simulation holds when an agent of the role dies',
+  'dead-agent-unmarked': 'Put // @dead-agent-end <text> or // @dead-agent-log <text> on the line above its label, with a text that the end text or a new log line of the sweep simulation holds when an agent of the role dies',
   'dead-agent-untested': 'Add a scenario whose simulation makes such a call',
   'dead-agent-diverged': 'Make the respond of the scenario give each simulation the same returns, such as with no count kept at the top level of the scenarios file',
   'dead-agent-stopped': 'Change the scenario so that this simulation ends, such as with a scripted return for a call that only a dead agent leads to',

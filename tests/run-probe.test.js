@@ -96,14 +96,14 @@ describe('dwfb probe', () => {
     assert.equal(
       stdout,
       [
-        'names: setTimeout id',
-        '  runtime:  ok: object',
-        '  expected: ok: number',
-        'clock: Date.now',
+        '"names: setTimeout id"',
+        '  runtime:  "ok: object"',
+        '  expected: "ok: number"',
+        '"clock: Date.now"',
         '  runtime:  not in the report',
-        `  expected: ${MEASURED.result.facts['clock: Date.now']}`,
-        'values: added',
-        '  runtime:  ok: 1',
+        `  expected: "${MEASURED.result.facts['clock: Date.now']}"`,
+        '"values: added"',
+        '  runtime:  "ok: 1"',
         '  expected: not known to this version of dwfb',
         `report.json: 2 of ${FACT_COUNT} facts differ from Claude Code ${CONTRACT_RUNTIME_VERSION}, and the report holds 1 fact that this version of dwfb does not know.`,
         '',
@@ -168,5 +168,6 @@ describe('dwfb probe', () => {
     assert.ok(stdout.includes(`On Claude Code ${CONTRACT_RUNTIME_VERSION} the probe script starts no agent and uses no tokens.`));
     assert.match(stdout, /A difference means /);
     assert.match(stdout, /The facts do not cover /);
+    assert.match(stdout, /a text that belongs to one launch or one session, such as the args, the budget total and the tokens a budget\nhas spent/);
   });
 });

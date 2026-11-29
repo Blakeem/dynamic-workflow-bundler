@@ -29,11 +29,20 @@ export function formatProbeText(result) {
 
 /**
  * @param {FactDifference} difference
- * @returns {string[]} The fact, then its text in the report, then its expected text.
+ * @returns {string[]} The fact, then its text in the report, then its expected text. The fact and each text are
+ *   quoted, so that a leading or trailing space and an empty text show.
  */
 function formatDifferenceLines({ fact, runtime, expected }) {
-  const runtimeText = runtime === null ? 'not in the report' : formatHiddenCharacters(runtime);
-  const expectedText = expected === null ? 'not known to this version of dwfb' : formatHiddenCharacters(expected);
+  const runtimeText = runtime === null ? 'not in the report' : quote(runtime);
+  const expectedText = expected === null ? 'not known to this version of dwfb' : quote(expected);
 
-  return [formatHiddenCharacters(fact), `  runtime:  ${runtimeText}`, `  expected: ${expectedText}`];
+  return [quote(fact), `  runtime:  ${runtimeText}`, `  expected: ${expectedText}`];
+}
+
+/**
+ * @param {string} text A fact or its text, which the probe report or this tool holds.
+ * @returns {string} The text in double quotes, with each character a terminal does not show as its escape.
+ */
+function quote(text) {
+  return `"${formatHiddenCharacters(text)}"`;
 }

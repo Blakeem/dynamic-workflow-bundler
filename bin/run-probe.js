@@ -21,8 +21,8 @@ the runtime refuses. A difference means that the installed runtime behaves in an
 tool was measured on, so a simulation may differ from a real run in that fact.
 
 The facts do not cover a script that the runtime refuses before it runs, what an agent returns for a schema,
-a text that belongs to one session, such as the tokens a budget has spent, or the Claude Code version, which
-a script cannot see.
+a text that belongs to one launch or one session, such as the args, the budget total and the tokens a budget
+has spent, or the Claude Code version, which a script cannot see.
 
 Options:
   --out <file>       Write the probe script to this file. An existing file must be a probe script that

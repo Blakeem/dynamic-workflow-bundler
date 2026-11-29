@@ -8,10 +8,8 @@ const Clock = read(globalThis, 'Date')
     try { const value = await run(); out[key] = 'ok: ' + (typeof value === 'string' ? value : JSON.stringify(value)) } catch (error) { out[key] = 'threw ' + (error && error.name) + ': ' + (error && error.message) + ' | type ' + typeof error }
   }
   await tryRun('budget keys', () => Object.keys(budget).join(','))
-  await tryRun('budget remaining', () => String(budget.remaining()))
-  await tryRun('budget total', () => String(budget.total))
-  await tryRun('args typeof', () => typeof args)
-  await tryRun('args value', () => String(args))
+  await tryRun('budget remaining', () => typeof budget.remaining())
+  await tryRun('budget total', () => (budget.total === null || typeof budget.total === 'number' ? 'null or a number' : typeof budget.total))
   await tryRun('workflow number', () => workflow(5))
   await tryRun('workflow nothing', () => workflow())
   await tryRun('workflow empty object', () => workflow({}))

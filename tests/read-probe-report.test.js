@@ -77,10 +77,18 @@ describe('readProbeReport', () => {
     }
   });
 
-  it('rejects a file that is no JSON, with the cause JSON.parse gives', async () => {
-    const file = await writeReport('broken.json', '{ "probe": ');
+  it('rejects a file that is no JSON, with the reason and the line and column where its text breaks JSON', async () => {
+    const cases = [
+      ['broken.json', '{"a": x}', 'at line 1, column 7. Expected a value'],
+      ['broken-lines.json', '{\n  "probe": "a",\n  "facts": \u001b[31m\n}', 'at line 3, column 12. Expected a value'],
+      ['broken-lone-cr.json', '{\r"a": 1\r"b": 2}', 'at line 3, column 1. Expected a comma or a } after a property value'],
+      ['broken-mark-crlf.json', '﻿{\r\n"a": tru}', 'at line 2, column 6. Expected a value'],
+    ];
 
-    await assert.rejects(readProbeReport(file), { name: 'UsageError', message: new RegExp(`^The probe report ${escapeRegExp(file)} is no JSON\\. \\S`) });
+    for (const [name, text, place] of cases) {
+      const file = await writeReport(name, text);
+      await assert.rejects(readProbeReport(file), { name: 'UsageError', message: `The probe report ${file} is no JSON ${place}` });
+    }
   });
 
   it('rejects JSON that holds no probe report at its top or under result', async () => {
@@ -115,11 +123,3 @@ describe('readProbeReport', () => {
     }
   });
 });
-
-/**
- * @param {string} text
- * @returns {string}
- */
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}

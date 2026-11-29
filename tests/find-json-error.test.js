@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkJsonFile, findJsonError } from '../src/find-json-error.js';
+import { checkJsonFile, findJsonError, parseJson } from '../src/find-json-error.js';
 
 describe('findJsonError', () => {
   it('finds nothing in valid JSON', () => {
@@ -53,5 +53,34 @@ describe('checkJsonFile', () => {
         column: 1,
       },
     ]);
+  });
+});
+
+describe('parseJson', () => {
+  it('gives the value of valid JSON, and the offset and the reason of the error of a refused text', () => {
+    assert.deepEqual(parseJson('{ "a": [1] }', '/work/a.json'), { value: { a: [1] }, jsonError: null });
+    assert.deepEqual(parseJson('{"a": x}', '/work/a.json'), { value: undefined, jsonError: { offset: 6, reason: 'Expected a value' } });
+  });
+
+  it('throws a defect error with the cause when JSON.parse refuses a text that findJsonError reads as valid', (t) => {
+    const refusal = new SyntaxError('refused');
+    t.mock.method(JSON, 'parse', () => {
+      throw refusal;
+    });
+
+    assert.throws(() => parseJson('{}', '/work/a.json'), {
+      name: 'Error',
+      message: 'JSON.parse refuses /work/a.json, which findJsonError reads as valid, a defect in dynamic-workflow-bundler. refused',
+      cause: refusal,
+    });
+  });
+
+  it('rethrows an error of JSON.parse that is not a SyntaxError', (t) => {
+    const failure = new RangeError('too deep');
+    t.mock.method(JSON, 'parse', () => {
+      throw failure;
+    });
+
+    assert.throws(() => parseJson('{}', '/work/a.json'), failure);
   });
 });

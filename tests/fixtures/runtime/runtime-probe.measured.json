@@ -1,6 +1,6 @@
 {
   "measuredOn": "2.1.332",
-  "note": "What the Workflow runtime of Claude Code 2.1.332 returned on 2026-11-28 for runtime-probe.js, launched with no args. No agent started, and the run used 0 tokens. The Workflow tool counted 34 agents, one per agent() call that the runtime refused before it started an agent.",
+  "note": "What the Workflow runtime of Claude Code 2.1.332 returned on 2026-11-28 for runtime-probe.js. A launch with no args and a launch with args returned the same value. No agent started, and each run used 0 tokens. The Workflow tool counted 34 agents, one per agent() call that the runtime refused before it started an agent.",
   "agentCount": 34,
   "totalTokens": 0,
   "result": {
@@ -8,10 +8,8 @@
     "version": 1,
     "facts": {
       "values: budget keys": "ok: total,spent,remaining",
-      "values: budget remaining": "ok: Infinity",
-      "values: budget total": "ok: null",
-      "values: args typeof": "ok: undefined",
-      "values: args value": "ok: undefined",
+      "values: budget remaining": "ok: number",
+      "values: budget total": "ok: null or a number",
       "values: workflow number": "threw TypeError: workflow() expects a workflow name (string) or {scriptPath: string} | type object",
       "values: workflow nothing": "threw TypeError: workflow() expects a workflow name (string) or {scriptPath: string} | type object",
       "values: workflow empty object": "threw TypeError: workflow() expects a workflow name (string) or {scriptPath: string} | type object",

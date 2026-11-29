@@ -17,27 +17,38 @@ const FIRST_CONTROL_CODE = 0x20;
 
 /**
  * Reports a JSON file that JSON.parse refuses, at the place where its text breaks the JSON grammar.
- * The V8 message of Node.js 24.22.1 names no position for an unexpected token, and it quotes the text,
- * which can hold a line break, so the finding takes its reason and position from findJsonError.
  * @param {string} text The normalized text of the file.
  * @param {string} file
  * @returns {Finding[]}
  */
 export function checkJsonFile(text, file) {
+  const { jsonError } = parseJson(text, file);
+
+  return jsonError === null ? [] : [createFinding('json-invalid', jsonError.reason, file, text, jsonError.offset)];
+}
+
+/**
+ * Gives the value of a JSON text, or for a text that JSON.parse refuses, the place where it breaks the JSON grammar.
+ * The V8 message of Node.js 24.22.1 names no position for an unexpected token, and it quotes the text,
+ * which can hold a line break, so a refusal takes its reason and position from findJsonError.
+ * @param {string} text The normalized text.
+ * @param {string} name What the text is, such as a file path, for the error of a defect in this tool.
+ * @returns {{ value: any, jsonError: null } | { value: undefined, jsonError: JsonError }}
+ */
+export function parseJson(text, name) {
   let jsonError = null;
 
   try {
-    JSON.parse(text);
-    return [];
+    return { value: JSON.parse(text), jsonError: null };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     jsonError = findJsonError(text);
     if (jsonError === null) {
-      throw new Error(`JSON.parse refuses ${file}, which findJsonError reads as valid, a defect in dynamic-workflow-bundler. ${error.message}`, { cause: error });
+      throw new Error(`JSON.parse refuses ${name}, which findJsonError reads as valid, a defect in dynamic-workflow-bundler. ${error.message}`, { cause: error });
     }
   }
 
-  return [createFinding('json-invalid', jsonError.reason, file, text, jsonError.offset)];
+  return { value: undefined, jsonError };
 }
 
 /**

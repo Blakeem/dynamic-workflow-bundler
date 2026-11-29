@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { describe, it } from 'node:test';
 import { RUNTIME_GLOBAL_NAMES } from '../src/contract.js';
+import { findExpectedFacts } from '../src/find-expected-facts.js';
 import { PROBE_SCRIPT_FILE, PROBE_VERSION } from '../src/probe-script.js';
 import { readExpectedFacts } from '../src/read-expected-facts.js';
 import { simulate } from '../src/simulate.js';
@@ -15,6 +16,12 @@ describe('readExpectedFacts', () => {
     assert.equal(trace.end.kind, 'returned');
     assert.deepEqual(trace.calls, []);
     assert.equal(trace.end.value.version, PROBE_VERSION);
+  });
+
+  it('gives the same facts for a scenario with args and a budget total as for the scenario {}', async () => {
+    const launchedTrace = await simulate({ script: PROBE_SCRIPT_FILE, scenario: { args: { a: 1 }, budget: { total: 1000, spent: 10 } } });
+
+    assert.deepEqual(findExpectedFacts(launchedTrace), await readExpectedFacts());
   });
 
   it('gives the keys of the measured probe report, in its order', async () => {

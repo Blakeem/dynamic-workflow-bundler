@@ -11,7 +11,7 @@ import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 const MEASURED_FILE = fileURLToPath(new URL('./fixtures/runtime/runtime-probe.measured.json', import.meta.url));
 const MEASURED = JSON.parse(await readFile(MEASURED_FILE, 'utf8'));
 const PROBE_TEXT = await readFile(new URL('../probes/runtime-probe.js', import.meta.url), 'utf8');
-const FACT_COUNT = 124;
+const FACT_COUNT = 122;
 
 const folder = await mkdtemp(join(tmpdir(), 'dwfb-probe-'));
 after(async () => {
@@ -24,15 +24,15 @@ describe('probe() with report', () => {
   });
 
   it('gives a changed, a missing and an added fact in that order, for a bare report and for one under result', async () => {
-    const { ['values: args typeof']: _missing, ...keptFacts } = MEASURED.result.facts;
-    const facts = { ...keptFacts, 'values: budget total': 'ok: 5', 'values: added fact': 'ok: new' };
+    const { ['values: budget total']: _missing, ...keptFacts } = MEASURED.result.facts;
+    const facts = { ...keptFacts, 'values: budget remaining': 'ok: 5', 'values: added fact': 'ok: new' };
     const bareReport = join(folder, 'bare.json');
     const toolOutput = join(folder, 'tool-output.json');
     await writeFile(bareReport, JSON.stringify({ ...MEASURED.result, facts }));
     await writeFile(toolOutput, JSON.stringify({ ...MEASURED, result: { ...MEASURED.result, facts } }));
     const differences = [
-      { fact: 'values: budget total', runtime: 'ok: 5', expected: 'ok: null' },
-      { fact: 'values: args typeof', runtime: null, expected: MEASURED.result.facts['values: args typeof'] },
+      { fact: 'values: budget remaining', runtime: 'ok: 5', expected: 'ok: number' },
+      { fact: 'values: budget total', runtime: null, expected: MEASURED.result.facts['values: budget total'] },
       { fact: 'values: added fact', runtime: 'ok: new', expected: null },
     ];
 

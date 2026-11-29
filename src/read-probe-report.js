@@ -1,10 +1,12 @@
 import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isFolderPath } from './display-path.js';
+import { parseJson } from './find-json-error.js';
 import { MISSING_FILE_CODES } from './load-sources.js';
 import { normalizeTextFile } from './normalize-source-text.js';
 import { isProbeReport, PROBE_NAME, PROBE_VERSION } from './probe-script.js';
 import { formatOversizeReason, READ_BYTE_LIMIT } from './read-byte-limit.js';
+import { findPosition, replaceLoneCarriageReturns } from './source-position.js';
 import { UsageError } from './usage-error.js';
 
 /**
@@ -58,10 +60,11 @@ async function readReportText(report) {
  * @returns {any}
  */
 function parseReportText(text, report) {
-  try {
-    // A JSON file that a Windows editor or shell saved may open with a byte order mark, which JSON.parse refuses.
-    return JSON.parse(normalizeTextFile(text));
-  } catch (error) {
-    throw new UsageError(`The probe report ${report} is no JSON. ${error.message}`);
-  }
+  // A JSON file that a Windows editor or shell saved may open with a byte order mark, which JSON.parse refuses.
+  const normalizedText = normalizeTextFile(text);
+  const { value, jsonError } = parseJson(normalizedText, `the probe report ${report}`);
+
+  if (jsonError === null) return value;
+  const { line, column } = findPosition(replaceLoneCarriageReturns(normalizedText), jsonError.offset);
+  throw new UsageError(`The probe report ${report} is no JSON at line ${line}, column ${column}. ${jsonError.reason}`);
 }

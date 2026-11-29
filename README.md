@@ -733,21 +733,21 @@ With a script and no `--scenarios`, the command finds the scenarios file as `dwf
 
 ```
 $ dwfb probe --check probe-report.json
-names: setTimeout id
-  runtime:  ok: object
-  expected: ok: number
-probe-report.json: 1 of 124 facts differ from Claude Code 2.1.332.
+"names: setTimeout id"
+  runtime:  "ok: object"
+  expected: "ok: number"
+probe-report.json: 1 of 122 facts differ from Claude Code 2.1.332.
 ```
 
-The command prints three lines for each fact that differs: the fact, its text in the report and the text that this tool simulates. A fact that the report lacks has the runtime text `not in the report`, and a fact that only the report holds has the expected text `not known to this version of dwfb`. The last line counts the facts that this tool expects and that differ, and it counts the facts that only the report holds in a clause of their own. With no difference it reads `<report>: <count> facts, each as on Claude Code <version>.`
+The command prints three lines for each fact that differs: the fact, its text in the report and the text that this tool simulates. A fact that the report lacks has the runtime text `not in the report`, and a fact that only the report holds has the expected text `not known to this version of dwfb`. The fact and every other text are in double quotes, so that a leading or trailing space and an empty text show. The last line counts the facts that this tool expects and that differ, and it counts the facts that only the report holds in a clause of their own. With no difference it reads `<report>: <count> facts, each as on Claude Code <version>.`
 
 A difference means that the installed runtime behaves in another way than the version this tool was measured on. So a simulation may differ from a real run in that fact.
 
 | Facts | What they observe |
 |---|---|
-| `values:` | The values that `budget`, `args`, `console`, `phase()`, `log()`, `parallel()`, `pipeline()`, `workflow()` and `agent()` give, the type of each error they throw, the type of `agent`, the names of the runtime's functions, whether `globalThis` and `agent` are frozen, and the order of a `setTimeout()` of zero against a microtask. |
-| `names:` | The message of each error that `parallel()`, `pipeline()`, `agent()`, `eval`, the clock and `Math.random()` throw, whether each error and each value the runtime returns is an instance of the script's own classes, and what `setTimeout()`, `clearTimeout()`, `log()` and `phase()` do. |
-| `boundary:` | What a value keeps when it crosses `parallel()` or `pipeline()`, such as a `Date`, a `Map` or `undefined`, and the order in which their functions and stages run. |
+| `values:` | The values that `budget`, `console`, `phase()`, `log()`, `parallel()`, `pipeline()`, `workflow()` and `agent()` give, the type of each error they throw, the type of `agent`, the names of the runtime's functions, whether `globalThis` and `agent` are frozen, and the order of a `setTimeout()` of zero against a microtask. |
+| `names:` | The message of each error that `parallel()`, `pipeline()`, `agent()`, `eval`, the clock and `Math.random()` throw, whether each error and each value the runtime returns is an instance of the script's own classes, and what `setTimeout()`, `clearTimeout()`, `console.log()`, `log()` and `phase()` do. |
+| `boundary:` | What a value keeps when it crosses `parallel()` or `pipeline()`, such as a `Date`, a `Map` or `undefined`, and the order in which their functions and stages run. The arguments that a stage of `pipeline()` receives, whether its later stages run after a stage returns `null`, `undefined` or `false` or throws, and what `log()` of an object and two `phase()` calls with one title give. |
 | `schema:` | The error of `agent()` for each call schema that the runtime refuses. |
 | `globals:` | The own names of the global object and the names it inherits. The expected text of `globals: own names` is the list this tool holds, since the simulator's global object holds the names of the running Node. |
 | `clock:` | What `Date.now()`, `Date()` and `new Date()` with and without an argument do. |
@@ -759,7 +759,7 @@ The facts leave out four things:
 
 1. A script that the runtime refuses before it runs, since that needs a second script.
 2. What an agent returns for a schema, since that needs an agent.
-3. A text that belongs to one session, such as the tokens a budget has spent.
+3. A text that belongs to one launch or one session, such as the args, the budget total and the tokens a budget has spent.
 4. The Claude Code version, since a script cannot read it.
 
 `--out` replaces an existing file only when it is a probe script that `dwfb probe` wrote, which its first line marks. A hand-written file at that path stays as it is.
