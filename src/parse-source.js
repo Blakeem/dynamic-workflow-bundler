@@ -54,3 +54,17 @@ export function formatSyntaxErrorReason(error) {
 export function isStackSpaceError(error) {
   return formatSyntaxErrorReason(error) === STACK_SPACE_REASON;
 }
+
+/**
+ * Gives the offset that a report of acorn's syntax error names. A stack space error names the start of the
+ * text, or of the file range that holds the overflow, since the depth where the stack ends differs between runs.
+ * @param {SyntaxError & { pos: number }} error
+ * @param {readonly { start: number, end: number }[]} [fileRanges] The ranges of the text that hold other files, such as the parts of an entry.
+ * @returns {number}
+ */
+export function findSyntaxErrorOffset(error, fileRanges = []) {
+  if (!isStackSpaceError(error)) return error.pos;
+  const fileRange = fileRanges.find(({ start, end }) => start <= error.pos && error.pos < end);
+
+  return fileRange === undefined ? 0 : fileRange.start;
+}

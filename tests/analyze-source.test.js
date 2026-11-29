@@ -114,6 +114,27 @@ describe('analyzeSource rules', () => {
     assert.deepEqual(findings.map((finding) => `${finding.rule} ${finding.line}:${finding.column} ${finding.message}`), ['source-too-deep 1:1 The file nests code deeper than the parser can read']);
   });
 
+  it('reports source-too-deep at 1:1 for code below line 1 whose nesting past the parser stack spans several lines', () => {
+    const depth = 1200;
+    const text = `const x = 1;\n\nexport const v = ${'{\n  a: '.repeat(depth)}1${'\n}'.repeat(depth)};\n`;
+    const findings = analyzeSource(text, '/work/file.js', false, true).findings;
+
+    assert.deepEqual(findings.map((finding) => `${finding.rule} ${finding.line}:${finding.column} ${finding.message}`), ['source-too-deep 1:1 The file nests code deeper than the parser can read']);
+  });
+
+  it('reports source-too-deep at the first line of the part that holds code nested past the parser stack, and at 1:1 for the entry', () => {
+    const depth = 1200;
+    const partText = `const p = ${'{ a: '.repeat(depth)}1${' }'.repeat(depth)};\n`;
+    const text = `${META}const x = 1;\n${partText}return p;\n`;
+    const start = text.indexOf(partText);
+    const end = start + partText.length;
+    const part = { file: '/work/part.js', start, end, firstLine: 3, lineCount: 1, directiveStart: start, directiveEnd: end };
+    const listDeepFindings = (includes) => analyzeSource(text, '/work/entry.js', true, true, includes).findings.map((finding) => `${finding.rule} ${finding.line}:${finding.column}`);
+
+    assert.deepEqual(listDeepFindings([part]), ['source-too-deep 3:1']);
+    assert.deepEqual(listDeepFindings([]), ['source-too-deep 1:1']);
+  });
+
   it('reports statement-crosses-part for a statement that runs on across the start of a part, and not for one a semicolon ends', () => {
     const listPartRules = (text) => {
       const start = text.indexOf('(a)');

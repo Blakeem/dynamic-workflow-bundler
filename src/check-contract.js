@@ -3,7 +3,7 @@ import { listFreeReferences } from './find-free-names.js';
 import { createFinding } from './finding.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { readKeyName, readMetaObject } from './meta-statement.js';
-import { formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from './parse-source.js';
+import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from './parse-source.js';
 import { readPositionText } from './source-position.js';
 import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDeclaredNames, listNameChildren, listPatternIdentifiers, listPatternTargets } from './syntax-tree.js';
 import { walkScopes } from './walk-scopes.js';
@@ -13,7 +13,7 @@ import { walkScopes } from './walk-scopes.js';
 /** @typedef {(rule: string, message: string, offset: number, name?: string) => void} AddFinding `name` is the name the finding reports, for a rule whose fix depends on it. */
 /** @typedef {{ start: number, end: number }} DefinedRange The offsets that a reference starts at or after and ends at or before. */
 
-const SCRIPT_PARSER_DEPTH_MESSAGE = 'The script nests code deeper than the parser can read';
+export const SCRIPT_PARSER_DEPTH_MESSAGE = 'The script nests code deeper than the parser can read';
 const SCRIPT_TREE_DEPTH_MESSAGE = 'The script nests code deeper than dwfb can read';
 // `&&=` writes a property only when it already holds a truthy value, so it never defines a name.
 const NON_DEFINING_ASSIGNMENT = '&&=';
@@ -39,9 +39,11 @@ const RUNTIME_GLOBALS = new Set([...RUNTIME_GLOBAL_NAMES, ...RUNTIME_INHERITED_G
  * @param {string} text The script's text as the runtime reads it.
  * @param {string} file The path each finding names.
  * @param {number} [byteCount] The size of the script file in bytes. Defaults to the size of `text` as UTF-8.
+ * @param {boolean} [isOverflowPlaced] Whether a source-too-deep finding from the parser names the place where
+ *   the parser's stack ended, for a caller that maps the place to a source file, rather than the start of `text`.
  * @returns {Finding[]} Sorted by line, then column.
  */
-export function checkContract(text, file, byteCount = Buffer.byteLength(text, 'utf8')) {
+export function checkContract(text, file, byteCount = Buffer.byteLength(text, 'utf8'), isOverflowPlaced = false) {
   const findings = [];
   const treeFindings = [];
   // The parser reads the raw text. A finding is placed as an editor shows it, with no byte order mark and a lone CR as a line break.
@@ -57,8 +59,9 @@ export function checkContract(text, file, byteCount = Buffer.byteLength(text, 'u
     program = parseSource(text, PARSE_OPTIONS);
   } catch (error) {
     if (!(error instanceof SyntaxError) || typeof error.pos !== 'number') throw error;
-    if (isStackSpaceError(error)) addFinding('source-too-deep', SCRIPT_PARSER_DEPTH_MESSAGE, error.pos);
-    else addFinding('syntax-error', formatSyntaxErrorReason(error), error.pos);
+    const offset = isOverflowPlaced ? error.pos : findSyntaxErrorOffset(error);
+    if (isStackSpaceError(error)) addFinding('source-too-deep', SCRIPT_PARSER_DEPTH_MESSAGE, offset);
+    else addFinding('syntax-error', formatSyntaxErrorReason(error), offset);
   }
 
   if (program !== null) {

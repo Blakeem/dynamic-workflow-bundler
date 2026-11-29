@@ -1162,6 +1162,15 @@ describe('build contract check', () => {
     );
     assert.deepEqual(placeContractFinding(finding, { file: '/work/entry.js', line: 2, column: 15, text: 'x' }), { ...finding, file: '/work/entry.js', line: 2, column: 15 });
   });
+
+  it('places a source-too-deep finding from the parser at line 1, column 1 of the source file that holds the code', () => {
+    const parserFinding = { rule: 'source-too-deep', message: 'The script nests code deeper than the parser can read', fix: FIXES['source-too-deep'], file: '', line: 9, column: 2847 };
+    const treeFinding = { ...parserFinding, message: 'The script nests code deeper than dwfb can read' };
+    const position = { file: '/work/m.js', line: 2, column: 2840, text: 'x' };
+
+    assert.deepEqual(placeContractFinding(parserFinding, position), { ...parserFinding, file: '/work/m.js', line: 1, column: 1 });
+    assert.deepEqual(placeContractFinding(treeFinding, position), { ...treeFinding, file: '/work/m.js', line: 2, column: 2840 });
+  });
 });
 
 describe('compileBuiltScript', () => {

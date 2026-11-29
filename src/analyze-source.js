@@ -7,7 +7,7 @@ import { findExportAssignments } from './find-export-assignments.js';
 import { findFreeNames } from './find-free-names.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { readMetaObject } from './meta-statement.js';
-import { formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, PARSER_DEPTH_MESSAGE, parseSource } from './parse-source.js';
+import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, PARSER_DEPTH_MESSAGE, parseSource } from './parse-source.js';
 import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDeclaredNames, listNameChildren, listTopLevelNames } from './syntax-tree.js';
 
 /** @typedef {import('./expand-parts.js').IncludedPart} IncludedPart */
@@ -123,8 +123,9 @@ export function analyzeSource(text, file, isEntry, hasBanner, includes = []) {
     program = parseSource(text, { ...PARSE_OPTIONS, onComment: comments, onToken });
   } catch (error) {
     if (!(error instanceof SyntaxError) || typeof error.pos !== 'number') throw error;
-    if (isStackSpaceError(error)) addFinding('source-too-deep', PARSER_DEPTH_MESSAGE, error.pos);
-    else addFinding('syntax-error', formatSyntaxErrorReason(error), error.pos);
+    const offset = findSyntaxErrorOffset(error, includes);
+    if (isStackSpaceError(error)) addFinding('source-too-deep', PARSER_DEPTH_MESSAGE, offset);
+    else addFinding('syntax-error', formatSyntaxErrorReason(error), offset);
     return analysis;
   }
 

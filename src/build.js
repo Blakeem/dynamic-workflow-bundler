@@ -1,6 +1,6 @@
 import { open, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { checkContract, formatScriptOversizeReason, SCRIPT_BYTE_LIMIT } from './check-contract.js';
+import { checkContract, formatScriptOversizeReason, SCRIPT_BYTE_LIMIT, SCRIPT_PARSER_DEPTH_MESSAGE } from './check-contract.js';
 import { checkExistingScript } from './check-existing-script.js';
 import { checkOutPath } from './check-out-path.js';
 import { compileScript } from './compile-script.js';
@@ -241,7 +241,7 @@ export function compileBuiltScript(script, metaEnd) {
  */
 function checkBuiltScript(script, scriptByteCount, entryFile, findSourcePosition) {
   const sizeFindings = scriptByteCount > SCRIPT_BYTE_LIMIT ? [createScriptSizeFinding(scriptByteCount, entryFile)] : [];
-  const ruleFindings = checkContract(script, '', scriptByteCount).filter((finding) => finding.rule !== 'script-too-large');
+  const ruleFindings = checkContract(script, '', scriptByteCount, true).filter((finding) => finding.rule !== 'script-too-large');
   const placedFindings = ruleFindings.map((finding) => placeContractFinding(finding, findSourcePosition(finding.line, finding.column)));
 
   return [...sizeFindings, ...placedFindings];
@@ -252,7 +252,8 @@ function checkBuiltScript(script, scriptByteCount, entryFile, findSourcePosition
  * of this tool, not of a source.
  * @param {Finding} finding A finding of checkContract on the built script.
  * @param {SourcePosition} position The source position of the finding's line and column.
- * @returns {Finding} The finding at its source file, line and column.
+ * @returns {Finding} The finding at its source file, line and column. A source-too-deep finding from the parser
+ *   names line 1, column 1 of its source file, since the depth where the parser's stack ends differs between runs.
  */
 export function placeContractFinding(finding, position) {
   if (position.line === null || position.column === null || position.file === null) {
@@ -260,6 +261,7 @@ export function placeContractFinding(finding, position) {
       `The built script breaks the rule ${finding.rule} at line ${finding.line}, column ${finding.column}, on a line the build adds, which is a defect in dynamic-workflow-bundler. Build with --no-validate, or validate: false, until it is fixed`,
     );
   }
+  if (finding.message === SCRIPT_PARSER_DEPTH_MESSAGE) return { ...finding, file: position.file, line: 1, column: 1 };
   return { ...finding, file: position.file, line: position.line, column: position.column };
 }
 

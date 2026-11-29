@@ -175,7 +175,7 @@ The command reads a script as the runtime does. A byte sequence that is not vali
 |---|---|
 | `script-too-large` | Refuses a script file larger than 524,288 bytes. |
 | `syntax-error` | Refuses a script that does not parse. |
-| `source-too-deep` | No runtime rule. The code is nested deeper than dwfb can read, so dwfb cannot check it. |
+| `source-too-deep` | No runtime rule. The code is nested deeper than dwfb can read, so dwfb cannot check it. When the parser cannot read the code, the finding is placed at line 1, column 1 of the file that holds the code. |
 | `meta-not-first` | Refuses a script whose first statement is not `export const meta = { ... }`. |
 | `meta-not-literal` | Refuses a meta object that holds a value other than a literal, or a key named `__proto__`, `constructor` or `prototype`. |
 | `meta-name-invalid` | Refuses a meta object whose `name` is not a string of 1 or more characters. |

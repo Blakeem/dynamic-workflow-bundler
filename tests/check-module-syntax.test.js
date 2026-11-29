@@ -56,6 +56,13 @@ describe('checkModuleSyntax', () => {
     assert.equal(hasModuleSyntax(text), false);
   });
 
+  it('gives the stack space reason at 1:1 for code below line 1 whose nesting past the parser stack spans several lines', () => {
+    const depth = 1200;
+    const text = `const x = 1;\n\nexport default ${'{\n  a: '.repeat(depth)}1${'\n}'.repeat(depth)};\n`;
+
+    assert.deepEqual(checkModuleSyntax(text, 'a.mjs').syntaxError, { line: 1, column: 1, reason: 'Not enough stack space to parse input' });
+  });
+
   it('gives the place where a .json file breaks the JSON grammar', () => {
     assert.deepEqual(checkModuleSyntax('{\n  "a": 1,\n}\n', 'rows.json'), {
       syntaxError: { line: 3, column: 1, reason: 'Expected a property name in double quotes' },

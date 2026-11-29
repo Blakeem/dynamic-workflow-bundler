@@ -113,14 +113,21 @@ describe('checkContract', () => {
   it('reports source-too-deep alone for a script nested past the parser or past the tree walks', () => {
     const parserDeepText = `${META}require(1);\nconst v = ${'{ a: '.repeat(PARSER_DEPTH)}1${' }'.repeat(PARSER_DEPTH)};\n`;
     const treeDeepText = `${META}require(1);\nconst v = typeof a${'.b'.repeat(TREE_DEPTH)};\n`;
-    const parserFindings = checkContract(parserDeepText, 'script.js');
 
-    assert.equal(parserFindings.length, 1);
-    assert.equal(parserFindings[0].rule, 'source-too-deep');
-    assert.equal(parserFindings[0].message, 'The script nests code deeper than the parser can read');
+    assert.deepEqual(checkContract(parserDeepText, 'script.js').map((finding) => `${finding.rule} ${finding.line}:${finding.column} ${finding.message}`), [
+      'source-too-deep 1:1 The script nests code deeper than the parser can read',
+    ]);
     assert.deepEqual(checkContract(treeDeepText, 'script.js').map((finding) => `${finding.rule} ${finding.line}:${finding.column} ${finding.message}`), [
       'source-too-deep 3:18 The script nests code deeper than dwfb can read',
     ]);
+  });
+
+  it('places source-too-deep from the parser where its stack ended when the caller asks for that place', () => {
+    const parserDeepText = `${META}require(1);\nconst v = ${'{ a: '.repeat(PARSER_DEPTH)}1${' }'.repeat(PARSER_DEPTH)};\n`;
+    const findings = checkContract(parserDeepText, 'script.js', Buffer.byteLength(parserDeepText, 'utf8'), true);
+
+    assert.deepEqual(findings.map((finding) => `${finding.rule} ${finding.line} ${finding.message}`), ['source-too-deep 3 The script nests code deeper than the parser can read']);
+    assert.ok(findings[0].column > 'const v = '.length, `column ${findings[0].column} lies inside the nested code`);
   });
 
   it('reports source-too-deep at 1:1 for a script whose first token nests past the parser', () => {

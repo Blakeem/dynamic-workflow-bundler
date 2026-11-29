@@ -1,6 +1,6 @@
 import { createFinding } from './finding.js';
 import { isIncludeComment } from './find-include-directives.js';
-import { formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, PARSER_DEPTH_MESSAGE, parseSource } from './parse-source.js';
+import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, PARSER_DEPTH_MESSAGE, parseSource } from './parse-source.js';
 
 /** @typedef {import('./finding.js').Finding} Finding */
 
@@ -30,8 +30,9 @@ export function checkPart(text, file) {
     program = parseSource(text, { ...PART_PARSE_OPTIONS, onComment: comments });
   } catch (error) {
     if (!(error instanceof SyntaxError) || typeof error.pos !== 'number') throw error;
-    if (isStackSpaceError(error)) addFinding('source-too-deep', PARSER_DEPTH_MESSAGE, error.pos);
-    else addFinding('part-not-plain', formatSyntaxErrorReason(error), error.pos);
+    const offset = findSyntaxErrorOffset(error);
+    if (isStackSpaceError(error)) addFinding('source-too-deep', PARSER_DEPTH_MESSAGE, offset);
+    else addFinding('part-not-plain', formatSyntaxErrorReason(error), offset);
     return findings;
   }
 

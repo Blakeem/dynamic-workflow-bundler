@@ -1,7 +1,7 @@
 import { extname } from 'node:path';
 import { Parser } from 'acorn';
 import { findJsonError } from './find-json-error.js';
-import { formatSyntaxErrorReason, parseSource } from './parse-source.js';
+import { findSyntaxErrorOffset, formatSyntaxErrorReason, parseSource } from './parse-source.js';
 import { findPosition } from './source-position.js';
 
 // An ES module allows no top-level return, unlike the body of a workflow script.
@@ -57,7 +57,7 @@ export function checkModuleSyntax(text, file, isEsModule = true) {
     program = parseFile(text, isCommonJs);
   } catch (error) {
     if (!(error instanceof SyntaxError) || typeof error.pos !== 'number') throw error;
-    return { syntaxError: formatSyntaxError(text, error.pos, formatSyntaxErrorReason(error)), importSpecifiers: [] };
+    return { syntaxError: formatSyntaxError(text, findSyntaxErrorOffset(error), formatSyntaxErrorReason(error)), importSpecifiers: [] };
   }
   if (isCommonJs) return { syntaxError: null, importSpecifiers: [] };
 

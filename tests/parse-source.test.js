@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Parser, parse } from 'acorn';
-import { formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from '../src/parse-source.js';
+import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from '../src/parse-source.js';
 import { DEEP_REGEXP_LITERAL } from './support/deep-regexp-literal.js';
 
 describe('PARSE_OPTIONS', () => {
@@ -92,5 +92,21 @@ describe('isStackSpaceError', () => {
     }
 
     assert.deepEqual(errors.map(isStackSpaceError), [true, false]);
+  });
+});
+
+describe('findSyntaxErrorOffset', () => {
+  const stackSpaceError = Object.assign(new SyntaxError('Not enough stack space to parse input (2:3)'), { pos: 12 });
+  const syntaxError = Object.assign(new SyntaxError('Unexpected token (2:3)'), { pos: 12 });
+
+  it('gives the place of a syntax error, and the start of the text for a stack space error outside every file range', () => {
+    assert.equal(findSyntaxErrorOffset(syntaxError, [{ start: 10, end: 20 }]), 12);
+    assert.equal(findSyntaxErrorOffset(stackSpaceError), 0);
+    assert.equal(findSyntaxErrorOffset(stackSpaceError, [{ start: 0, end: 5 }, { start: 13, end: 20 }]), 0);
+  });
+
+  it('gives the start of the file range that holds a stack space error', () => {
+    assert.equal(findSyntaxErrorOffset(stackSpaceError, [{ start: 0, end: 5 }, { start: 10, end: 13 }]), 10);
+    assert.equal(findSyntaxErrorOffset(stackSpaceError, [{ start: 12, end: 20 }]), 12);
   });
 });

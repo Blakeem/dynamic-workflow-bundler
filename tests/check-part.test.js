@@ -18,9 +18,7 @@ describe('checkPart', () => {
 
   it('reports source-too-deep for valid code nested past the parser stack', () => {
     const depth = 1200;
-    const findings = listFindings(`const v = ${'{ a: '.repeat(depth)}1${' }'.repeat(depth)};\n`);
-    assert.equal(findings.length, 1);
-    assert.match(findings[0], /^source-too-deep 1:\d+ The file nests code deeper than the parser can read$/);
+    assert.deepEqual(listFindings(`const v = ${'{ a: '.repeat(depth)}1${' }'.repeat(depth)};\n`), ['source-too-deep 1:1 The file nests code deeper than the parser can read']);
   });
 
   it('reports source-too-deep at 1:1 for a first token nested past the parser stack', () => {
