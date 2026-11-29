@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import { API_REFUSED_ROOT_KEYWORDS } from './contract.js';
 import { isObject } from './is-object.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
 
@@ -10,8 +11,6 @@ const INVALID_SCHEMA_START = 'schema is invalid: ';
 // The runtime's text for a compile that runs out of stack, measured on Claude Code 2.1.332. Its JavaScript
 // engine ends the text with a full stop, and Node ends it with none.
 export const COMPILE_OUT_OF_STACK_REFUSAL = 'Maximum call stack size exceeded.';
-// The API refuses the request of an agent whose schema holds one of these at its root, as measured on Claude Code 2.1.332.
-const API_REFUSED_ROOT_KEYWORDS = Object.freeze(['anyOf', 'oneOf', 'allOf']);
 
 // The path that Claude Code 2.1.332 names in its answer to an output whose error lies in the value itself.
 export const ROOT_PATH = 'root';

@@ -1,8 +1,8 @@
 # dynamic-workflow-bundler (for Claude)
 
 A command line tool and library for authors of Claude Code dynamic workflows. It builds one workflow script
-from several source files, checks the script against the rules the Workflow runtime enforces, and runs the
-script against scripted agent returns with no model call.
+from several source files, checks the script against the rules the Workflow runtime and the API enforce, and
+runs the script against scripted agent returns with no model call.
 
 `docs/roadmap.md` holds the build order and each version's scope. Build one roadmap item at a time. An item
 is done when its tests pass, the reference workflows give the same result as before, and a defect review of
@@ -27,7 +27,7 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | directive | A line comment that starts with @ and a word the tool reads. `// @include <path>` in an entry names a part. `// @end-states` on the line above a const declares the end states it lists. `// @unreached <reason>` on the line above a throw site or a label marks a throw site or a role that no scenario can reach. `// @dead-agent-end <text>` on the line above a label says that the end text of the sweep simulation of the role holds the text. `// @dead-agent-log <text>` there says that a new log line of that sweep simulation holds the text. |
 | config file | The `dwfb.config.js` or `dwfb.config.mjs` file, which lists the workflows a project builds. |
 | line origin | The source file and line that a line of the built script comes from. |
-| contract | The rules the Workflow runtime enforces on a script. |
+| contract | The rules the Workflow runtime enforces on a script, and the rule of the API on the schema of an `agent()` call. |
 | rule | One entry of the contract, with an id and the Claude Code version it was measured on. |
 | finding | One place where a script or a source breaks a rule. |
 | scenario | The args, the scripted agent returns and the child outcomes for one simulation. |

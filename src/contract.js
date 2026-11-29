@@ -18,6 +18,9 @@ export function isPastCallLimit(callIndex) {
   return callIndex >= AGENT_CALL_LIMIT;
 }
 
+/** The API refuses the request of an agent whose schema holds one of these at its root, as measured on Claude Code 2.1.332. */
+export const API_REFUSED_ROOT_KEYWORDS = Object.freeze(['anyOf', 'oneOf', 'allOf']);
+
 const RULE_IDS = [
   'script-too-large',
   'syntax-error',
@@ -36,9 +39,10 @@ const RULE_IDS = [
   'random-unavailable',
   'eval-unavailable',
   'global-undefined',
+  'schema-api-refused',
 ];
 
-/** @type {readonly Readonly<ContractRule>[]} The rules a workflow script must meet: the runtime's rules, and source-too-deep, the depth limit of dwfb's own reader. */
+/** @type {readonly Readonly<ContractRule>[]} The rules a workflow script must meet: the runtime's rules, schema-api-refused, the rule of the API on the schema of an agent() call, and source-too-deep, the depth limit of dwfb's own reader. */
 export const CONTRACT_RULES = Object.freeze(RULE_IDS.map((id) => Object.freeze({ id, measuredOn: CONTRACT_RUNTIME_VERSION })));
 
 /** @type {readonly string[]} Every own name that the runtime's global object holds when a script runs. */

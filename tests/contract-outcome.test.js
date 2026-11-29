@@ -11,6 +11,7 @@ const SYNC_LOOP_ROW = 'z01-sync-loop';
 const SHORT_TIME_LIMIT_MS = 50;
 const LEFT_OUT_ROWS = new Map([
   ['t05-agent-arguments', 'The script starts agents.'],
+  ['s01-schema-root-keywords', 'The script starts agents.'],
   ['c40-return-value-kinds', 'It was measured as a child script, whose return a parent caught. A launched script with that return fails.'],
   ['c37-deep-recursion', "It recurses in tail position, which the runtime's JavaScript engine runs with no end and Node ends with a RangeError."],
 ]);

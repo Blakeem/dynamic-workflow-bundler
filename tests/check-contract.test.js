@@ -229,3 +229,126 @@ describe('checkContract', () => {
     assert.deepEqual(checkContract(result.script, 'out.js'), []);
   });
 });
+
+describe('checkContract on the schema of an agent() call', () => {
+  /**
+   * @param {string} body The script after its meta statement.
+   * @returns {string[]} Each finding of the script as `<rule> <line>:<column>`.
+   */
+  function listBodyFindings(body) {
+    return listFindings(`${META}${body}`);
+  }
+
+  /**
+   * @param {string} body The script after its meta statement.
+   * @param {string} code
+   * @returns {string} The schema-api-refused finding at the first copy of `code` in the script.
+   */
+  function placeSchemaFinding(body, code) {
+    return `schema-api-refused ${locate(`${META}${body}`, code)}`;
+  }
+
+  it('reports a schema literal in the call that holds anyOf, oneOf or allOf at its root, with the keyword and the fix', () => {
+    for (const keyword of ['anyOf', 'oneOf', 'allOf']) {
+      const findings = checkContract(`${META}await agent('p', { schema: { type: 'object', ${keyword}: [{ required: ['a'] }] } })\n`, 'script.js');
+
+      assert.deepEqual(findings.map(({ rule, message, fix, line, column }) => ({ rule, message, fix, line, column })), [{
+        rule: 'schema-api-refused',
+        message: `The script passes agent() a schema that holds ${keyword} at its root, which the API refuses, so on the runtime the agent of the call fails and agent() returns null`,
+        fix: 'Move the keyword under a property',
+        line: 2,
+        column: 46,
+      }]);
+    }
+  });
+
+  it('reports a const that the call names, by name or by shorthand, once however many calls pass it, at its keyword', () => {
+    const named = "const REVIEW_SCHEMA = { type: 'object', anyOf: [{ required: ['a'] }] }\nawait agent('p', { label: 'review', schema: REVIEW_SCHEMA })\nawait agent('q', { schema: REVIEW_SCHEMA })\n";
+    const shorthand = "const schema = { type: 'object', oneOf: [{ required: ['a'] }] }\nawait agent('p', { schema })\n";
+    const inFunction = "const S = { type: 'object', allOf: [{ required: ['a'] }] }\nconst run = async () => { { return agent('p', { schema: S }) } }\nreturn run()\n";
+
+    assert.deepEqual(listBodyFindings(named), [placeSchemaFinding(named, 'anyOf')]);
+    assert.deepEqual(listBodyFindings(shorthand), [placeSchemaFinding(shorthand, 'oneOf')]);
+    assert.deepEqual(listBodyFindings(inFunction), [placeSchemaFinding(inFunction, 'allOf')]);
+  });
+
+  it('reports a const that a function body or a switch case declares, for a call in the same scope', () => {
+    const inBody = "const run = async () => { const S = { type: 'object', anyOf: [{ required: ['a'] }] }; return agent('p', { schema: S }) }\nreturn run()\n";
+    const inCase = "switch (args.mode) { case 'a': const S = { type: 'object', oneOf: [{ required: ['a'] }] }; await agent('p', { schema: S }) }\n";
+
+    assert.deepEqual(listBodyFindings(inBody), [placeSchemaFinding(inBody, 'anyOf')]);
+    assert.deepEqual(listBodyFindings(inCase), [placeSchemaFinding(inCase, 'oneOf')]);
+  });
+
+  it('reports a keyword written as a string key, or after a spread or a computed key, at the first keyword read', () => {
+    const stringKey = "await agent('p', { schema: { type: 'object', 'allOf': [{}], anyOf: [{}] } })\n";
+    const afterSpread = "const base = { type: 'object' }\nawait agent('p', { schema: { ...base, [args.key]: 1, oneOf: [{}] } })\n";
+    const replaced = "await agent('p', { schema: { type: 'object', anyOf: [{}], oneOf: [{}], anyOf: [{}] } })\n";
+
+    assert.deepEqual(listBodyFindings(stringKey), [placeSchemaFinding(stringKey, "'allOf'")]);
+    assert.deepEqual(listBodyFindings(afterSpread), [placeSchemaFinding(afterSpread, 'oneOf')]);
+    assert.deepEqual(listBodyFindings(replaced), [placeSchemaFinding(replaced, 'oneOf')]);
+  });
+
+  it('reports a root type that a getter, or a spread or a computed key after the type key, may give, and a list that holds a spread beside an item', () => {
+    const typeGetter = "await agent('p', { schema: { get type() { return 'object' }, anyOf: [{}] } })\n";
+    const typeAfterSpread = "await agent('p', { schema: { ...args.base, type: 'object', anyOf: [...args.more, {}] } })\n";
+    const typeBeforeSpread = "await agent('p', { schema: { type: 'string', ...args.base, anyOf: [{}] } })\n";
+    const typeTemplate = "await agent('p', { schema: { type: `object`, anyOf: [{}] } })\nawait agent('q', { schema: { type: `${args.type}`, oneOf: [{}] } })\n";
+
+    assert.deepEqual(listBodyFindings(typeGetter), [placeSchemaFinding(typeGetter, 'anyOf')]);
+    assert.deepEqual(listBodyFindings(typeAfterSpread), [placeSchemaFinding(typeAfterSpread, 'anyOf')]);
+    assert.deepEqual(listBodyFindings(typeBeforeSpread), [placeSchemaFinding(typeBeforeSpread, 'anyOf')]);
+    assert.deepEqual(listBodyFindings(typeTemplate), [placeSchemaFinding(typeTemplate, 'anyOf'), placeSchemaFinding(typeTemplate, 'oneOf')]);
+  });
+
+  it('reports a schema literal of a call whose options spread values before the schema, and of an optional call', () => {
+    const body = "const quick = { model: 'haiku' }\nawait agent('p', { ...quick, schema: { type: 'object', anyOf: [{}] } })\nawait agent?.('q', { schema: { type: 'object', oneOf: [{}] } })\n";
+
+    assert.deepEqual(listBodyFindings(body), [placeSchemaFinding(body, 'anyOf'), placeSchemaFinding(body, 'oneOf')]);
+  });
+
+  it('reports no keyword whose value may be undefined or breaks the compile, and no root type the source shows is not object', () => {
+    const bodies = [
+      "await agent('p', { schema: { type: 'object', anyOf: undefined } })\n",
+      "await agent('p', { schema: { type: 'object', anyOf: args.strict ? [{ required: ['a'] }] : undefined } })\n",
+      "const anyOf = [{ required: ['a'] }]\nawait agent('p', { schema: { type: 'object', anyOf } })\n",
+      "await agent('p', { schema: { type: 'object', oneOf: [] } })\n",
+      "await agent('p', { schema: { type: 'object', allOf: [...args.parts] } })\n",
+      "await agent('p', { schema: { type: 'object', anyOf: [{}], anyOf: undefined } })\n",
+      "await agent('p', { schema: { anyOf: [{ required: ['a'] }] } })\n",
+      "await agent('p', { schema: { type: 'string', anyOf: [{ minLength: 1 }] } })\n",
+      "await agent('p', { schema: { ...args.base, type: 'array', oneOf: [{}] } })\n",
+      "await agent('p', { schema: { type: ['object'], anyOf: [{}] } })\n",
+      "await agent('p', { schema: { type: { name: 'object' }, anyOf: [{}] } })\n",
+      "await agent('p', { schema: { type: `string`, anyOf: [{}] } })\n",
+      "await agent('p', { schema: { type: () => 'object', anyOf: [{}] } })\n",
+      "await agent('p', { schema: { type() { return 'object' }, anyOf: [{}] } })\n",
+    ];
+
+    for (const body of bodies) assert.deepEqual(listBodyFindings(body), [], body);
+  });
+
+  it('reports no schema whose keyword lies below the root or that the source does not show as an object literal', () => {
+    const bodies = [
+      "await agent('p', { schema: { type: 'object', properties: { a: { anyOf: [{ type: 'string' }] } } } })\n",
+      "await agent('p', { schema: { type: 'object', ['anyOf']: [{}] } })\n",
+      "await agent('p', { schema: { type: 'object', anyOf: [{}], ...args.extra } })\n",
+      "await agent('p', { schema: { type: 'object', oneOf: [{}], [args.key]: 1 } })\n",
+      "await agent('p', { schema: { type: 'object', anyOf() { return [{}] }, get oneOf() { return [{}] } } })\n",
+      "const S = { type: 'object', anyOf: [{}] }\nconst run = (S) => agent('p', { schema: S })\nreturn run(args.schema)\n",
+      "let S = { type: 'object', anyOf: [{}] }\nawait agent('p', { schema: S })\n",
+      "{ const S = { type: 'object', anyOf: [{}] } }\nconst S = args.schema\nawait agent('p', { schema: S })\n",
+      "const [S] = [{ type: 'object', anyOf: [{}] }]\nawait agent('p', { schema: S })\n",
+      "await agent('p', { schema: { type: 'object', anyOf: [{}] }, ...args.opts })\n",
+      "await agent('p', { schema: { type: 'object', anyOf: [{}] }, [args.key]: 1 })\n",
+      "await agent(...args.prompts, { schema: { type: 'object', anyOf: [{}] } })\n",
+      "const makeSchema = () => ({ type: 'object', anyOf: [{}] })\nawait agent('p', { schema: makeSchema() })\n",
+      "await agent('p', { schema: args.schema })\n",
+      "const agent = async () => null\nawait agent('p', { schema: { type: 'object', anyOf: [{}] } })\n",
+      "await agent('p', { schema: { type: 'object', anyOf: [{}] }, schema: { type: 'object' } })\n",
+    ];
+
+    for (const body of bodies) assert.deepEqual(listBodyFindings(body), [], body);
+  });
+});

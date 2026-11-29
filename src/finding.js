@@ -66,6 +66,7 @@ export const FIXES = Object.freeze({
   'clock-unavailable': 'Pass the time through args, or stamp the result after the workflow returns',
   'random-unavailable': 'Pass random values through args, or derive them from a value in args',
   'eval-unavailable': 'Write the code into the script in place of the string',
+  'schema-api-refused': 'Move the keyword under a property',
   'end-states-misplaced': 'Put it alone on the line above a const that declares one name, with no destructuring, whose value is an object literal or an array literal of 1 or more strings, each of 1 or more characters and written as a string literal or a template literal with no ${...}',
   'unreached-misplaced': 'Put it alone on the line above the line that holds the new keyword of a throw new <Name>(...) statement or the label key of a role, or remove it',
   'unreached-no-reason': 'Write the reason after it, as in // @unreached <reason>',

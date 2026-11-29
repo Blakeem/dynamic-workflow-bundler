@@ -1,4 +1,4 @@
-import { RUNTIME_GLOBAL_NAMES, RUNTIME_INHERITED_GLOBAL_NAMES } from './contract.js';
+import { API_REFUSED_ROOT_KEYWORDS, RUNTIME_GLOBAL_NAMES, RUNTIME_INHERITED_GLOBAL_NAMES } from './contract.js';
 import { listFreeReferences } from './find-free-names.js';
 import { createFinding } from './finding.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
@@ -6,6 +6,7 @@ import { readKeyName, readMetaObject } from './meta-statement.js';
 import { formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from './parse-source.js';
 import { readPositionText } from './source-position.js';
 import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDeclaredNames, listNameChildren, listPatternIdentifiers, listPatternTargets } from './syntax-tree.js';
+import { walkScopes } from './walk-scopes.js';
 
 /** @typedef {import('./finding.js').Finding} Finding */
 /** @typedef {import('./syntax-tree.js').SyntaxNode} SyntaxNode */
@@ -18,6 +19,7 @@ const SCRIPT_TREE_DEPTH_MESSAGE = 'The script nests code deeper than dwfb can re
 const NON_DEFINING_ASSIGNMENT = '&&=';
 const IMMEDIATE_FUNCTION_TYPES = new Set(['FunctionExpression', 'ArrowFunctionExpression']);
 const INVOKING_METHOD_NAMES = new Set(['call', 'apply']);
+const NON_STRING_EXPRESSION_TYPES = new Set(['ArrayExpression', 'ObjectExpression', 'ArrowFunctionExpression', 'FunctionExpression', 'ClassExpression']);
 
 // Each fact below was measured on Claude Code 2.1.332.
 // The runtime refuses a script file larger than this.
@@ -221,7 +223,8 @@ function checkModuleStatements(statements, addFinding) {
 /**
  * Reports the body's code that the runtime refuses or that throws when it runs: import(), import.meta,
  * await using, a reserved name, the clock, the random source, code from strings, and a name the runtime
- * does not define. The clock, random and eval checks read only the direct forms, at a global's name.
+ * does not define. It also reports a schema of an agent() call that the API refuses. The clock, random and
+ * eval checks read only the direct forms, at a global's name.
  * @param {SyntaxNode} bodyProgram The program with the body's statements alone.
  * @param {AddFinding} addFinding
  */
@@ -288,6 +291,143 @@ function checkBodyNodes(bodyProgram, addFinding) {
 
   visit(bodyProgram, false);
   checkUndefinedNames(freeReferences, { typeofOperands, assignedNodes, deferredNodes, globalThisDefinedRanges }, addFinding);
+  checkAgentSchemas(bodyProgram, (node) => node.type === 'CallExpression' && isGlobalCall(node, 'agent'), addFinding);
+}
+
+/**
+ * Reports each schema of an agent() call that the script writes as an object literal, in the call or in a
+ * const that the call names, and that holds anyOf, oneOf or allOf at its root. On Claude Code 2.1.332 the
+ * runtime takes such a schema when it breaks no rule of the runtime's own, the API refuses the request of the
+ * agent of the call, and agent() returns null.
+ * The check reads source text alone, so a schema that only the running script gives gets no finding.
+ * @param {SyntaxNode} bodyProgram The program with the body's statements alone.
+ * @param {(node: SyntaxNode) => boolean} isAgentCall
+ * @param {AddFinding} addFinding
+ */
+function checkAgentSchemas(bodyProgram, isAgentCall, addFinding) {
+  // walkScopes lists no top-level scope, so this set stands for it.
+  const topLevelScope = new Set();
+  /** @type {Map<Set<string>, Map<string, SyntaxNode>>} Each scope's names that a const gives an object literal, with that literal. */
+  const objectConstantsByScope = new Map();
+  /** @type {Set<SyntaxNode>} */
+  const schemaLiterals = new Set();
+  /** @type {{ name: string, scope: Set<string> }[]} */
+  const schemaNameReads = [];
+
+  walkScopes(bodyProgram, (node, scopes) => {
+    if (node.type === 'VariableDeclaration' && node.kind === 'const') {
+      const scope = scopes.at(-1) ?? topLevelScope;
+      const objectConstants = objectConstantsByScope.get(scope) ?? new Map();
+      for (const { id, init } of node.declarations) {
+        if (id.type === 'Identifier' && init?.type === 'ObjectExpression') objectConstants.set(id.name, init);
+      }
+      objectConstantsByScope.set(scope, objectConstants);
+    }
+    // After a spread argument, the source does not show which argument the options are.
+    if (!isAgentCall(node) || node.arguments[0]?.type === 'SpreadElement') return;
+
+    const schema = readSchemaExpression(node.arguments[1]);
+    if (schema?.type === 'ObjectExpression') schemaLiterals.add(schema);
+    if (schema?.type === 'Identifier') schemaNameReads.push({ name: schema.name, scope: scopes.findLast((scope) => scope.has(schema.name)) ?? topLevelScope });
+  });
+
+  for (const { name, scope } of schemaNameReads) {
+    const schemaLiteral = objectConstantsByScope.get(scope)?.get(name);
+    if (schemaLiteral !== undefined) schemaLiterals.add(schemaLiteral);
+  }
+  for (const schemaLiteral of schemaLiterals) {
+    const keywordKey = findApiRefusedRootKey(schemaLiteral);
+    if (keywordKey === null) continue;
+    addFinding('schema-api-refused', `The script passes agent() a schema that holds ${readKeyName(keywordKey)} at its root, which the API refuses, so on the runtime the agent of the call fails and agent() returns null`, keywordKey.start);
+  }
+}
+
+/**
+ * The last `schema` property of the options decides, as on the runtime, unless a later spread or computed key
+ * may replace it.
+ * @param {SyntaxNode | undefined} options The second argument of an agent() call.
+ * @returns {SyntaxNode | null} The value of the options' `schema` property, or null when the source does not show it.
+ */
+function readSchemaExpression(options) {
+  if (options?.type !== 'ObjectExpression') return null;
+  const schemaIndex = options.properties.findLastIndex((property) => readPlainKeyName(property) === 'schema');
+
+  if (schemaIndex === -1 || options.properties.slice(schemaIndex + 1).some(isUnreadProperty)) return null;
+  return options.properties[schemaIndex].value;
+}
+
+/**
+ * A spread or a computed key may give a keyword before it the value undefined, which the JSON copy of the
+ * schema leaves out, and so may a value that is no array literal. On Claude Code 2.1.332 agent() throws before
+ * any agent starts for a keyword whose value is no array of 1 or more items, and for a root type other than
+ * 'object', so the API never sees such a schema.
+ * @param {SyntaxNode} schemaLiteral An object literal.
+ * @returns {SyntaxNode | null} The key of the first anyOf, oneOf or allOf at the root, in source order, that
+ *   no spread, computed key or later key of the same name follows and whose value is an array literal with an
+ *   item, or null for none or for a literal whose root type the source shows is not 'object'.
+ */
+function findApiRefusedRootKey(schemaLiteral) {
+  const { properties } = schemaLiteral;
+  const lastUnreadIndex = properties.findLastIndex(isUnreadProperty);
+  const keywordIndexes = API_REFUSED_ROOT_KEYWORDS.map((keyword) => properties.findLastIndex((property) => readPlainKeyName(property) === keyword));
+  const readIndexes = keywordIndexes.filter((index) => index > lastUnreadIndex && hasArrayLiteralWithItem(properties[index]));
+
+  if (readIndexes.length === 0 || isRootTypeRefused(properties, lastUnreadIndex)) return null;
+  return properties[Math.min(...readIndexes)].key;
+}
+
+/**
+ * @param {SyntaxNode} property A Property of an object literal.
+ * @returns {boolean} True for a value that is an array literal holding an item that is no spread. A spread
+ *   item may add nothing, and an empty list breaks the runtime's compile.
+ */
+function hasArrayLiteralWithItem(property) {
+  const { value } = property;
+  return value.type === 'ArrayExpression' && value.elements.some((element) => element !== null && element.type !== 'SpreadElement');
+}
+
+/**
+ * @param {SyntaxNode[]} properties The properties of a schema literal.
+ * @param {number} lastUnreadIndex The index of the last spread or computed key, or -1 for none.
+ * @returns {boolean} True when the source shows that the root `type` is not 'object': no `type` key and no
+ *   spread or computed key that may give one, or a last `type` key that no spread or computed key follows and
+ *   whose value the source shows is not the string 'object'.
+ */
+function isRootTypeRefused(properties, lastUnreadIndex) {
+  const typeIndex = properties.findLastIndex((property) => readPlainKeyName(property) === 'type');
+
+  if (lastUnreadIndex > typeIndex) return false;
+  if (typeIndex === -1) return true;
+  // A getter may return 'object'. A method's value is a function, which the runtime refuses as the root type.
+  const { kind, value } = properties[typeIndex];
+  return kind === 'init' && isOtherThanObjectText(value);
+}
+
+/**
+ * @param {SyntaxNode} value An expression.
+ * @returns {boolean} True for a literal or a template with no placeholder whose value is not the string
+ *   'object', and for an array, object, function or class.
+ */
+function isOtherThanObjectText(value) {
+  if (value.type === 'Literal') return value.value !== 'object';
+  if (value.type === 'TemplateLiteral') return value.expressions.length === 0 && value.quasis[0].value.cooked !== 'object';
+  return NON_STRING_EXPRESSION_TYPES.has(value.type);
+}
+
+/**
+ * @param {SyntaxNode} property A Property or SpreadElement of an object literal.
+ * @returns {string | null} The key written as a name or a string, else null.
+ */
+function readPlainKeyName(property) {
+  return property.type === 'Property' && !property.computed ? readKeyName(property.key) : null;
+}
+
+/**
+ * @param {SyntaxNode} property A Property or SpreadElement of an object literal.
+ * @returns {boolean} True for a spread or a computed key, whose effect on the object the source does not show.
+ */
+function isUnreadProperty(property) {
+  return property.type === 'SpreadElement' || property.computed;
 }
 
 /**

@@ -449,6 +449,18 @@ describe('a refused script', () => {
     assert.deepEqual([trace.calls, trace.groups, trace.phases, trace.logs, trace.events], [[], [], [], [], []]);
   });
 
+  it('refuses a script whose agent() call holds a schema literal that the API refuses, also for a scenario that gives the call null', async () => {
+    const script = await writeScript('workflow.js', "return await agent('p', { schema: { type: 'object', anyOf: [{ required: ['a'] }] } });\n");
+
+    for (const scriptedReturn of [null, { a: 1 }]) {
+      const trace = await simulateScript(script, { respond: { '': scriptedReturn } });
+
+      assert.deepEqual(trace.end, { kind: 'refused', findings: (await validate({ script })).findings });
+      assert.deepEqual(trace.end.findings.map(({ rule, line, column }) => ({ rule, line, column })), [{ rule: 'schema-api-refused', line: 2, column: 53 }]);
+      assert.deepEqual(trace.calls, []);
+    }
+  });
+
   it('refuses a script larger than READ_BYTE_LIMIT as validate() refuses it', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-simulate-'));
     const script = join(folder, 'workflow.js');
@@ -481,20 +493,24 @@ describe('the schema of an agent() call', () => {
 describe(`schema-probe.measured.json, as Claude Code ${schemaProbe.measuredOn} ran it`, () => {
   for (const probe of schemaProbe.schemas) {
     it(`gives the measured outcome for the schema case ${probe.key}`, async () => {
-      const schemaSource = probe.schemaKind === 'function' ? "() => ({ type: 'object' })" : JSON.stringify(probe.schema);
+      const isApiRefused = probe.outcome.agentFailed !== undefined;
+      const literalSource = probe.schemaKind === 'function' ? "() => ({ type: 'object' })" : JSON.stringify(probe.schema);
+      // dwfb validate refuses a script that writes such a schema as a literal, so the script reads it from args.
+      const schemaSource = isApiRefused ? 'args.schema' : literalSource;
+      const argsOption = isApiRefused ? { args: { schema: probe.schema } } : {};
       const script = await writeScript('workflow.js', `return await agent('p', { schema: ${schemaSource} });\n`);
       // Each required key gets a string, which passes every schema of these cases apart from a root const or enum.
       const requiredKeys = probe.schema?.required ?? [];
       const makeObjectReturn = () => probe.schema.const ?? probe.schema.enum?.[0] ?? { checked: true, ...Object.fromEntries(requiredKeys.map((key) => [key, 'x'])) };
       const scriptedReturn = probe.outcome.started === 'with the schema' ? makeObjectReturn() : 'checked';
-      const trace = await simulateScript(script, { respond: { '': scriptedReturn } });
+      const trace = await simulateScript(script, { ...argsOption, respond: { '': scriptedReturn } });
 
-      if (probe.outcome.agentFailed !== undefined) {
+      if (isApiRefused) {
         // On the runtime the API refused the request of the agent, so agent() gave the script null.
         assert.equal(trace.end.kind, 'stopped');
         assert.equal(trace.end.reason, 'api-refuses-schema');
         assert.equal(trace.end.call, 0);
-        assert.deepEqual((await simulateScript(script, { respond: { '': probe.outcome.returned } })).end, { kind: 'returned', value: null });
+        assert.deepEqual((await simulateScript(script, { ...argsOption, respond: { '': probe.outcome.returned } })).end, { kind: 'returned', value: null });
         return;
       }
       if (probe.outcome.threw === undefined) {
@@ -561,8 +577,9 @@ describe('a scripted return against the schema of its call', () => {
   });
 
   it('stops at a call that gets an object when its schema holds anyOf, oneOf or allOf at its root, which the script cannot catch', async () => {
-    const script = await writeScript('workflow.js', "try { return await agent('p', { label: 'review', schema: { type: 'object', anyOf: [{ $ref: '#' }] } }) } catch { return 'caught' }\n");
-    const trace = await simulateScript(script, { respond: { review: {} } });
+    // dwfb validate refuses a script that writes such a schema as a literal, so the script reads it from args.
+    const script = await writeScript('workflow.js', "try { return await agent('p', { label: 'review', schema: args.schema }) } catch { return 'caught' }\n");
+    const trace = await simulateScript(script, { args: { schema: { type: 'object', anyOf: [{ $ref: '#' }] } }, respond: { review: {} } });
 
     assert.deepEqual(trace.end, {
       kind: 'stopped',
