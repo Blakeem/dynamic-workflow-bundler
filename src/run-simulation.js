@@ -190,12 +190,14 @@ export class SimulationStop extends Error {
  * @param {SimulationOptions} options
  * @param {number} [scriptTimeLimit] The limit in milliseconds on the code before the first await, and on the
  *   frames read. Only a test passes it, to reach the limit fast.
+ * @param {typeof compileSimulationScript} [compile] Its error rejects the simulation before the script runs. A
+ *   caller passes its own to tell a compile that runs out of stack from a later stack overflow.
  * @returns {Promise<SimulationResult>}
  */
-export async function runSimulation(text, options, scriptTimeLimit = SCRIPT_TIME_LIMIT_MS) {
+export async function runSimulation(text, options, scriptTimeLimit = SCRIPT_TIME_LIMIT_MS, compile = compileSimulationScript) {
   const settings = readSettings(options);
   const metaEnd = readMetaEnd(text);
-  const script = new Script(`${wrapScriptBody(text, metaEnd)}()`, { filename: SCRIPT_FILE_NAME });
+  const script = compile(text, metaEnd);
   const { simulation, host } = createSimulation(options.answerCall, options.answerChildCall ?? answerNoChildCall);
   const { context, runtime, callSiteReader } = createScriptContext(host, settings);
   const frameSource = { callSiteReader, context, scriptTimeLimit, text, metaEnd };
@@ -219,6 +221,17 @@ export async function runSimulation(text, options, scriptTimeLimit = SCRIPT_TIME
   }
 
   return { end, logs: simulation.logs, phases: simulation.phases, groups: simulation.groups, events: simulation.events };
+}
+
+/**
+ * Compiles a script's body as runSimulation runs it, and runs none of it. V8's compile can run out of stack on
+ * code that acorn reads, so it may throw that RangeError for a script that breaks no rule of the contract.
+ * @param {string} text The entire script.
+ * @param {number} metaEnd The offset just after the meta statement.
+ * @returns {Script}
+ */
+export function compileSimulationScript(text, metaEnd) {
+  return new Script(`${wrapScriptBody(text, metaEnd)}()`, { filename: SCRIPT_FILE_NAME });
 }
 
 /**

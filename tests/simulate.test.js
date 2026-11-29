@@ -6,11 +6,12 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { simulate, validate } from 'dynamic-workflow-bundler';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
+import { FIXES } from '../src/finding.js';
 import { NESTING_LIMIT } from '../src/nesting-limit.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
-import { listMissingGlobalNames } from '../src/run-simulation.js';
-import { simulateWithDeadCall } from '../src/simulate.js';
+import { compileSimulationScript, listMissingGlobalNames } from '../src/run-simulation.js';
+import { simulateWithCompile, simulateWithDeadCall } from '../src/simulate.js';
 import { SCENARIOS } from './fixtures/simulate/scenarios.js';
 import { findSimulateFixture } from './support/find-simulate-fixture.js';
 import { nestValue, OUT_OF_STACK_DEPTH } from './support/nest-value.js';
@@ -470,6 +471,32 @@ describe('a refused script', () => {
 
     assert.deepEqual(trace.end, { kind: 'refused', findings: (await validate({ script })).findings });
     assert.equal(trace.end.findings[0].rule, 'script-too-large');
+  });
+
+  it('refuses a script whose compile runs out of stack with source-too-deep at line 1, column 1, and passes any other compile error on', async () => {
+    const script = await writeScript('compile-overflow.js', "log('ran');\nreturn 1;\n");
+    const scriptPath = await formatRealDisplayPath(script);
+    const overflowCompile = () => {
+      throw new RangeError('Maximum call stack size exceeded');
+    };
+    const otherError = new RangeError('Invalid array length');
+    const trace = await simulateWithCompile({ script, scenario: { name: 'deep' } }, overflowCompile);
+
+    assert.deepEqual((await validate({ script })).findings, []);
+    assert.deepEqual(trace, {
+      script: scriptPath,
+      scenario: 'deep',
+      runtime: CONTRACT_RUNTIME_VERSION,
+      end: { kind: 'refused', findings: [{ rule: 'source-too-deep', message: 'The script nests code deeper than dwfb can read', fix: FIXES['source-too-deep'], file: scriptPath, line: 1, column: 1 }] },
+      calls: [],
+      childCalls: [],
+      groups: [],
+      phases: [],
+      logs: [],
+      events: [],
+    });
+    await assert.rejects(simulateWithCompile({ script }, () => { throw otherError; }), (error) => error === otherError);
+    assert.deepEqual((await simulateWithCompile({ script }, compileSimulationScript)).end, { kind: 'returned', value: 1 });
   });
 });
 

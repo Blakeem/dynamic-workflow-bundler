@@ -1,13 +1,15 @@
+import { SCRIPT_TREE_DEPTH_MESSAGE } from './check-contract.js';
 import { AGENT_CALL_LIMIT, CONTRACT_RUNTIME_VERSION, isPastCallLimit } from './contract.js';
 import { findChildOutcome, formatChildCallName } from './find-child-outcome.js';
 import { findFreeNames } from './find-free-names.js';
 import { findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { findScriptedReturn, formatCallName } from './find-scripted-return.js';
+import { createFinding } from './finding.js';
 import { formatErrorCause } from './format-error-cause.js';
 import { isObject } from './is-object.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { PARSE_OPTIONS, parseSource } from './parse-source.js';
-import { convertToText, isBudgetCount, isBudgetTotal, listMissingGlobalNames, runSimulation, SimulationStop } from './run-simulation.js';
+import { compileSimulationScript, convertToText, isBudgetCount, isBudgetTotal, listMissingGlobalNames, runSimulation, SCRIPT_TIME_LIMIT_MS, SimulationStop } from './run-simulation.js';
 import { UsageError } from './usage-error.js';
 import { checkScriptFile } from './validate.js';
 
@@ -21,6 +23,8 @@ const BUDGET_KEYS = new Set(['total', 'spent', 'spentPerCall']);
 // A run of such a script on Claude Code 2.1.332 did not end while it was watched, and no runtime fixture
 // records an end, so the simulation stops rather than report one.
 const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settles. A run of this script would not end';
+// Only the compile step throws it, so a stack overflow of the running script never reads as one of its compile.
+const SCRIPT_COMPILE_OUT_OF_STACK = Symbol('script compile out of stack');
 
 /**
  * @typedef {string | Record<string, unknown> | null} ScriptedReturn What one agent() call gets: a string for
@@ -124,7 +128,9 @@ const NEVER_SETTLES_MESSAGE = 'The script waits on a promise that nothing settle
  * call gets the scripted return that the scenario's respond gives it, and the simulation stops at a call
  * that gets none it can use, at the call after the AGENT_CALL_LIMIT calls the runtime allows one workflow,
  * or when the script waits on a promise that nothing settles. A script that breaks the contract is refused
- * and does not run, and a script larger than READ_BYTE_LIMIT is refused as `validate()` refuses it.
+ * and does not run, and a script larger than READ_BYTE_LIMIT is refused as `validate()` refuses it. A script
+ * whose compile runs out of stack is refused with a source-too-deep finding at line 1, column 1, which
+ * `validate()` does not give, since the contract check runs no compile.
  * agent() throws the runtime's error for a schema that holds a keyword JSON Schema draft-07 does not define,
  * with `$defs`, `deprecated` and `nullable` beside a `type` among the keywords taken beside the draft-07
  * keywords, a keyword whose value has the wrong form, a `$ref` that names no place in the schema, a `$schema`
@@ -194,12 +200,26 @@ export async function simulateWithDeadCall(options, deadCallIndex) {
 }
 
 /**
+ * Simulates as simulate() does, with the compile of the script replaced. Only a test calls it, since the depth that
+ * overflows V8's compile and not acorn's parse shifts from run to run.
+ * @param {{ script: string, scenario?: Scenario }} options As simulate() takes them.
+ * @param {typeof compileSimulationScript} compile
+ * @returns {Promise<Trace>}
+ */
+export async function simulateWithCompile(options, compile) {
+  const { script, scenario } = readOptions(options);
+
+  return simulateScenario(script, scenario, null, compile);
+}
+
+/**
  * @param {string} script
  * @param {Scenario} scenario
  * @param {number | null} deadCallIndex The index of the call that gets null in place of its scripted return, or null.
+ * @param {typeof compileSimulationScript} [compile]
  * @returns {Promise<Trace>}
  */
-async function simulateScenario(script, scenario, deadCallIndex) {
+async function simulateScenario(script, scenario, deadCallIndex, compile = compileSimulationScript) {
   const { scriptPath, text, findings } = await checkScriptFile(script);
   const traceHead = { script: scriptPath, scenario: scenario.name ?? null, runtime: CONTRACT_RUNTIME_VERSION };
 
@@ -210,8 +230,10 @@ async function simulateScenario(script, scenario, deadCallIndex) {
   if (lackedName !== null) return createTraceWithoutRun(traceHead, { kind: 'stopped', reason: 'node-lacks-name', message: formatLackedNameMessage(lackedName) });
 
   const recorder = createCallRecorder(scenario.respond, scenario.children, deadCallIndex);
-  const result = await runSimulation(text, { args: scenario.args, budget: scenario.budget, answerCall: recorder.answerCall, answerChildCall: recorder.answerChildCall });
+  const result = await runCompiledSimulation(text, { args: scenario.args, budget: scenario.budget, answerCall: recorder.answerCall, answerChildCall: recorder.answerChildCall }, compile);
 
+  // V8's compile gives no place, so the finding names the start of the script, as the build's names the start of the entry.
+  if (result === null) return createTraceWithoutRun(traceHead, { kind: 'refused', findings: [createFinding('source-too-deep', SCRIPT_TREE_DEPTH_MESSAGE, scriptPath, '', 0)] });
   if (recorder.scenarioFailure !== null) throw await createScenarioFailure(recorder.scenarioFailure);
 
   const droppedCalls = recorder.rejectedCalls;
@@ -228,6 +250,32 @@ async function simulateScenario(script, scenario, deadCallIndex) {
     logs: result.logs,
     events,
   };
+}
+
+/**
+ * Runs the simulation as runSimulation does. The contract check reads the script with acorn and runs no compile,
+ * so V8's compile can still run out of stack on a script that breaks no rule.
+ * @param {string} text
+ * @param {import('./run-simulation.js').SimulationOptions} options
+ * @param {typeof compileSimulationScript} compile
+ * @returns {Promise<import('./run-simulation.js').SimulationResult | null>} Null when the compile of the script
+ *   runs out of stack, so the script did not run.
+ */
+async function runCompiledSimulation(text, options, compile) {
+  const compileOrSignal = (scriptText, metaEnd) => {
+    try {
+      return compile(scriptText, metaEnd);
+    } catch (error) {
+      throw isStackOverflowError(error) ? SCRIPT_COMPILE_OUT_OF_STACK : error;
+    }
+  };
+
+  try {
+    return await runSimulation(text, options, SCRIPT_TIME_LIMIT_MS, compileOrSignal);
+  } catch (error) {
+    if (error !== SCRIPT_COMPILE_OUT_OF_STACK) throw error;
+    return null;
+  }
 }
 
 /**

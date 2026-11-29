@@ -14,7 +14,8 @@ import { walkScopes } from './walk-scopes.js';
 /** @typedef {{ start: number, end: number }} DefinedRange The offsets that a reference starts at or after and ends at or before. */
 
 export const SCRIPT_PARSER_DEPTH_MESSAGE = 'The script nests code deeper than the parser can read';
-const SCRIPT_TREE_DEPTH_MESSAGE = 'The script nests code deeper than dwfb can read';
+/** The message of the source-too-deep finding for a script that a tree walk or V8's compile overflows on. */
+export const SCRIPT_TREE_DEPTH_MESSAGE = 'The script nests code deeper than dwfb can read';
 // `&&=` writes a property only when it already holds a truthy value, so it never defines a name.
 const NON_DEFINING_ASSIGNMENT = '&&=';
 const IMMEDIATE_FUNCTION_TYPES = new Set(['FunctionExpression', 'ArrowFunctionExpression']);
