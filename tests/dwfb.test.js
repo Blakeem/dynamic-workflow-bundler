@@ -1226,6 +1226,7 @@ describe('dwfb inspect', () => {
     'call 1 (label "plan"): phase "Side", parallel 0 item 1, prompt of 7 characters, returned a string of 8 characters.\n',
   ].join('');
   const EVENT_HEAD_LINES = 'phase "Plan"\nlog plans\\u{0009}start\\u{000A}now\n';
+  const CHILD_STOP_MESSAGE = "No key of children matches child call 3 (name \"stop\"). Add a key that the target ends with, or the key ''";
   const CLOCK_FINDING = 'clock.js:2:8 clock-unavailable The script uses Date.now, which throws in the runtime when called. Pass the time through args, or stamp the result after the workflow returns.';
   const README_SECTION_HEADING = '\n## dwfb inspect\n';
   const README_RUN_PATTERN = /^\$ dwfb (?<args>inspect [^\n]*)\n(?<output>[^]*?)```$/gm;
@@ -1244,6 +1245,24 @@ describe('dwfb inspect', () => {
     await writeFile(join(folder, 'answer.scenarios.js'), "export default [{ name: 'answer died', respond: { answer: null } }];\n");
     await writeFile(join(folder, 'clock.js'), `${META}return Date.now();\n`);
     return folder;
+  }
+
+  /**
+   * Writes children.js, whose child calls get a string, a number and a thrown error, and then stop, with
+   * children.scenarios.js.
+   * @param {string} folder
+   */
+  async function writeChildrenFiles(folder) {
+    const script = [
+      META,
+      "await workflow('text');\n",
+      "await workflow({ scriptPath: './n.js' }, { n: 1 });\n",
+      "try { await workflow('fails', 1n); } catch {}\n",
+      "await workflow('stop');\n",
+    ].join('');
+    const scenarios = "export default [{ name: 'children', children: { text: { returns: 'abc' }, 'n.js': { returns: 2 }, fails: { throws: { name: 'TypeError', message: 'no\\tdocs' } } } }];\n";
+    await writeFile(join(folder, 'children.js'), script);
+    await writeFile(join(folder, 'children.scenarios.js'), scenarios);
   }
 
   it('prints how the simulation ended with no FAILED mark, then one line per event in the order the script made them', async () => {
@@ -1428,6 +1447,76 @@ describe('dwfb inspect', () => {
     });
   });
 
+  it('prints one line per child call, for each target form and each kind of outcome', async () => {
+    const folder = await writeInspectFolder();
+    await writeChildrenFiles(folder);
+
+    assert.deepEqual(runCommand(['inspect', 'children.js', '--scenarios', 'children.scenarios.js'], folder), {
+      status: 0,
+      stdout: [
+        `children.js children: stopped at child call 3 (name "stop"): ${CHILD_STOP_MESSAGE}, 0 calls.\n`,
+        'child call 0 (name "text"): returned a string of 3 characters.\n',
+        'child call 1 (scriptPath "./n.js"): returned a number.\n',
+        'child call 2 (name "fails"): threw TypeError: no\\u{0009}docs.\n',
+        'child call 3 (name "stop"): no outcome.\n',
+      ].join(''),
+      stderr: '',
+    });
+  });
+
+  it('prints one child call in full with --child: its target, its args and its outcome', async () => {
+    const folder = await writeInspectFolder();
+    await writeChildrenFiles(folder);
+    const args = ['inspect', 'children.js', '--scenarios', 'children.scenarios.js', '--child'];
+
+    assert.deepEqual(runCommand([...args, '0'], folder), {
+      status: 0,
+      stdout: 'child call 0 (name "text") of children.js children\nargs: none\nreturned a string of 3 characters:\nabc\n',
+      stderr: '',
+    });
+    assert.deepEqual(runCommand([...args, '1'], folder), {
+      status: 0,
+      stdout: 'child call 1 (scriptPath "./n.js") of children.js children\nargs:\n{\n  "n": 1\n}\nreturned:\n2\n',
+      stderr: '',
+    });
+    assert.deepEqual(runCommand([...args, '2'], folder), {
+      status: 0,
+      stdout: 'child call 2 (name "fails") of children.js children\nargs: null, or args that JSON cannot hold\nthrew TypeError: no\\u{0009}docs\n',
+      stderr: '',
+    });
+    assert.deepEqual(runCommand([...args, '3'], folder), {
+      status: 0,
+      stdout: `child call 3 (name "stop") of children.js children\nargs: none\nstopped: ${CHILD_STOP_MESSAGE}\n`,
+      stderr: '',
+    });
+  });
+
+  it('prints a child event and a child call in full as JSON with --json', async () => {
+    const folder = await writeInspectFolder();
+    await writeChildrenFiles(folder);
+    const args = ['inspect', 'children.js', '--scenarios', 'children.scenarios.js', '--json'];
+    const events = runCommand(args, folder);
+    const childCall = runCommand([...args, '--child', '1'], folder);
+
+    assert.deepEqual({ status: events.status, stderr: events.stderr }, { status: 0, stderr: '' });
+    assert.deepEqual(JSON.parse(events.stdout).events, [
+      { kind: 'child', index: 0, name: 'text', scriptPath: null, outcomeType: 'returned', returnedType: 'string', returnedLength: 3, thrown: null },
+      { kind: 'child', index: 1, name: null, scriptPath: './n.js', outcomeType: 'returned', returnedType: 'number', returnedLength: null, thrown: null },
+      { kind: 'child', index: 2, name: 'fails', scriptPath: null, outcomeType: 'threw', returnedType: null, returnedLength: null, thrown: { name: 'TypeError', message: 'no\tdocs' } },
+      { kind: 'child', index: 3, name: 'stop', scriptPath: null, outcomeType: 'none', returnedType: null, returnedLength: null, thrown: null },
+    ]);
+    assert.deepEqual({ status: childCall.status, stderr: childCall.stderr }, { status: 0, stderr: '' });
+    assert.deepEqual(JSON.parse(childCall.stdout), {
+      ok: true,
+      script: 'children.js',
+      scenario: 'children',
+      runtime: '2.1.332',
+      end: { kind: 'stopped', reason: 'child-unanswered', message: CHILD_STOP_MESSAGE, childCall: 3 },
+      callCount: 0,
+      childCall: { index: 1, name: null, scriptPath: './n.js', args: { n: 1 }, outcome: { kind: 'returned', value: 2 } },
+    });
+  });
+
   it('prints the findings of a refused script and how it ended, with or without --call, and exits 1', async () => {
     const folder = await writeInspectFolder();
     const args = ['inspect', 'clock.js', '--scenarios', 'answer.scenarios.js'];
@@ -1486,6 +1575,7 @@ describe('dwfb inspect', () => {
     await writeFile(join(configFolder, 'missing-out.config.js'), "export default { workflows: [{ entry: 'a.js', out: 'dist/a.js', scenarios: 's.js' }] };\n");
     await writeFile(join(configFolder, 'a.js'), `${META}return 1;\n`);
     await writeFile(join(folder, 'tab.scenarios.js'), "export default [{ name: 'a\\tb' }, { name: 'c' }];\n");
+    await writeChildrenFiles(folder);
     const scenariosArgs = ['inspect', 'events.js', '--scenarios', 'events.scenarios.js'];
     const cases = [
       [folder, ['inspect'], /^dwfb inspect: Name one workflow script\.\n\nUsage: dwfb inspect/],
@@ -1500,6 +1590,12 @@ describe('dwfb inspect', () => {
       [folder, [...scenariosArgs, '--scenario', 'judged', '--call=-1'], /^dwfb inspect: The call "-1" is not a whole number written in digits\.\n\nUsage: dwfb inspect/],
       [folder, [...scenariosArgs, '--scenario', 'judged', '--call', '1\t'], /^dwfb inspect: The call "1\\u\{0009\}" is not a whole number written in digits\.\n\nUsage: dwfb inspect/],
       [folder, [...scenariosArgs, '--scenario', 'judged', '--call', '5'], /^dwfb inspect: The simulation made 5 calls, so name a call from 0 to 4\.\n$/],
+      [folder, [...scenariosArgs, '--child', ''], /^dwfb inspect: Name the child call with --child <index>\.\n\nUsage: dwfb inspect/],
+      [folder, [...scenariosArgs, '--scenario', 'judged', '--child', '1.5'], /^dwfb inspect: The child call "1\.5" is not a whole number written in digits\.\n\nUsage: dwfb inspect/],
+      [folder, [...scenariosArgs, '--scenario', 'judged', '--child=-1'], /^dwfb inspect: The child call "-1" is not a whole number written in digits\.\n\nUsage: dwfb inspect/],
+      [folder, [...scenariosArgs, '--scenario', 'judged', '--call', '0', '--child', '0'], /^dwfb inspect: Name --call or --child, not both\.\n\nUsage: dwfb inspect/],
+      [folder, [...scenariosArgs, '--scenario', 'judged', '--child', '0'], /^dwfb inspect: The simulation made no child call, and it ended as returned\.\n$/],
+      [folder, ['inspect', 'children.js', '--scenarios', 'children.scenarios.js', '--child', '4'], /^dwfb inspect: The simulation made 4 child calls, so name a child call from 0 to 3\.\n$/],
       [folder, [...scenariosArgs, '--config', 'dwfb.config.js'], /^dwfb inspect: Name --scenarios or --config, not both, since a named scenarios file needs no config file\.\n\nUsage: dwfb inspect/],
       [folder, ['inspect', 'events.js'], /^dwfb inspect: No config file dwfb\.config\.js or dwfb\.config\.mjs exists here, so name the scenarios file with --scenarios <file>\.\n$/],
       [configFolder, ['inspect', 'b.js'], /^dwfb inspect: The config file dwfb\.config\.js has no workflow whose out is b\.js, so name the scenarios file with --scenarios <file>\.\n$/],
@@ -1523,7 +1619,7 @@ describe('dwfb inspect', () => {
     const runs = [...sliceMarkdownSection(readme, README_SECTION_HEADING).matchAll(README_RUN_PATTERN)].map((match) => match.groups);
     const folder = await makeTemporaryFolder();
 
-    assert.equal(runs.length, 2, 'The README section on dwfb inspect shows an example of the events and one of a call');
+    assert.equal(runs.length, 4, 'The README section on dwfb inspect shows an example of the events and one of a call, for a script with calls and for one with a child call');
     await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
     for (const { path, code } of exampleFiles) {
       await mkdir(join(folder, dirname(path)), { recursive: true });
@@ -1539,8 +1635,8 @@ describe('dwfb inspect', () => {
     const { status, stdout } = runCommand(['inspect', '--help']);
 
     assert.equal(status, 0);
-    assert.match(stdout, /^Usage: dwfb inspect <script> \[--scenarios <file>\] \[--scenario <name>\] \[--call <index>\] \[options\]\n[^]*\n {2}--call <index> {7}Print the call of this index in full\. The first call is 0\.\n/);
-    assert.match(runCommand(['--help']).stdout, /\n {2}inspect <script> \[--scenarios <file>\] \[--scenario <name>\] \[--call <index>\]\n {35}Run a workflow script against one scenario/);
+    assert.match(stdout, /^Usage: dwfb inspect <script> \[--scenarios <file>\] \[--scenario <name>\] \[--call <index>\] \[--child <index>\] \[options\]\n[^]*\n {2}--call <index> {7}Print the call of this index in full\. The first call is 0\.\n {2}--child <index> {6}Print the child call of this index in full\. The first child call is 0\.\n/);
+    assert.match(runCommand(['--help']).stdout, /\n {2}inspect <script> \[--scenarios <file>\] \[--scenario <name>\] \[--call <index>\] \[--child <index>\]\n {35}Run a workflow script against one scenario/);
   });
 });
 

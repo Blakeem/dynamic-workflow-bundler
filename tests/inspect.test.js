@@ -121,6 +121,43 @@ describe('inspect', () => {
     }
   });
 
+  it('gives a child call as an event, and with child that child call in full', async () => {
+    const options = { script: findSimulateFixture('docs'), scenario: SCENARIOS.docsGathered };
+    const outcome = { kind: 'returned', value: { pages: ['intro', 'api'] } };
+    const head = { ...(await createHead('docs')), scenario: 'docs gathered', end: { kind: 'returned', value: { pages: 2 } }, callCount: 0 };
+
+    assert.deepEqual(await inspect(options), {
+      ...head,
+      events: [{ kind: 'child', index: 0, name: 'gather-docs', scriptPath: null, outcomeType: 'returned', returnedType: 'object', returnedLength: null, thrown: null }],
+    });
+    assert.deepEqual(await inspect({ ...options, child: 0 }), {
+      ...head,
+      childCall: { index: 0, name: 'gather-docs', scriptPath: null, args: { topic: 'parsers' }, outcome },
+    });
+  });
+
+  it('rejects a child that is not a whole number of 0 or more, and both call and child, before the simulation runs', async () => {
+    let respondRan = false;
+    const scenario = { respond: () => { respondRan = true; return 'any'; } };
+    const script = findSimulateFixture('review-loop');
+
+    for (const child of ['1', null, -1, 1.5]) {
+      await assert.rejects(inspect({ script, scenario, child }), {
+        name: 'UsageError',
+        message: 'inspect() takes child as a whole number of 0 or more, the index of a child call',
+      }, String(child));
+    }
+    await assert.rejects(inspect({ script, scenario, call: 0, child: 0 }), { name: 'UsageError', message: 'inspect() takes call or child, not both' });
+    assert.equal(respondRan, false);
+  });
+
+  it('rejects a child the simulation did not make', async () => {
+    await assert.rejects(inspect({ script: findSimulateFixture('docs'), scenario: SCENARIOS.docsGathered, child: 1 }), {
+      name: 'UsageError',
+      message: 'The simulation made 1 child call, so the one child call is 0',
+    });
+  });
+
   it('rejects an unknown key, naming inspect()', async () => {
     await assert.rejects(inspect({ script: findSimulateFixture('review-loop'), calls: 1 }), { name: 'UsageError', message: 'inspect() takes no option calls' });
   });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createInspection, isCallIndexShape } from '../src/create-inspection.js';
+import { createInspection, isIndexShape } from '../src/create-inspection.js';
 import { UsageError } from '../src/usage-error.js';
 
 const HEAD = { script: 'flow.js', scenario: 'stops at the last call', runtime: '2.1.332' };
@@ -60,10 +60,11 @@ function createReturnedTrace(callCount) {
 /**
  * @param {import('../src/simulate.js').Trace} trace
  * @param {unknown} call
+ * @param {unknown} child
  * @returns {import('../src/create-inspection.js').Inspection} The inspection, after checking that JSON keeps it.
  */
-function inspectTrace(trace, call = undefined) {
-  const inspection = createInspection(trace, call);
+function inspectTrace(trace, call = undefined, child = undefined) {
+  const inspection = createInspection(trace, call, child);
 
   assert.deepEqual(JSON.parse(JSON.stringify(inspection)), inspection);
   return inspection;
@@ -160,9 +161,83 @@ describe('createInspection with a call', () => {
   });
 });
 
-describe('isCallIndexShape', () => {
+describe('createInspection of child calls', () => {
+  const OUTCOMES = [
+    { kind: 'returned', value: 'abc' },
+    { kind: 'returned', value: { ok: true } },
+    { kind: 'returned', value: [1] },
+    { kind: 'returned', value: 2 },
+    { kind: 'returned', value: false },
+    { kind: 'returned', value: null },
+    { kind: 'returned' },
+    { kind: 'threw', name: 'TypeError', message: 'no docs' },
+  ];
+
+  /**
+   * @returns {import('../src/simulate.js').Trace} A returned trace with one child call per element of OUTCOMES,
+   *   a last child call with no outcome, and one call between the first two child calls.
+   */
+  function createChildTrace() {
+    const childCalls = [
+      ...OUTCOMES.map((outcome, index) => ({ index, name: `child ${index}`, scriptPath: null, outcome })),
+      { index: OUTCOMES.length, name: null, scriptPath: './late.js', args: { n: 1 } },
+    ];
+    const events = childCalls.map((childCall) => ({ kind: 'child', index: childCall.index }));
+
+    return { ...createReturnedTrace(1), childCalls, events: [events[0], { kind: 'call', index: 0 }, ...events.slice(1)] };
+  }
+
+  it('gives one event per child call with its target and the type of its outcome, in the order of the events', () => {
+    const { events } = inspectTrace(createChildTrace());
+    const childEvent = (index, fields) => ({ kind: 'child', index, name: `child ${index}`, scriptPath: null, outcomeType: 'returned', returnedLength: null, thrown: null, ...fields });
+
+    assert.deepEqual(events, [
+      childEvent(0, { returnedType: 'string', returnedLength: 3 }),
+      { kind: 'call', index: 0, label: null, phase: null, group: null, promptLength: 1, returnedType: 'string', returnedLength: 1 },
+      childEvent(1, { returnedType: 'object' }),
+      childEvent(2, { returnedType: 'array' }),
+      childEvent(3, { returnedType: 'number' }),
+      childEvent(4, { returnedType: 'boolean' }),
+      childEvent(5, { returnedType: 'null' }),
+      childEvent(6, { returnedType: 'undefined' }),
+      childEvent(7, { outcomeType: 'threw', returnedType: null, thrown: { name: 'TypeError', message: 'no docs' } }),
+      { kind: 'child', index: 8, name: null, scriptPath: './late.js', outcomeType: 'none', returnedType: null, returnedLength: null, thrown: null },
+    ]);
+    assert.deepEqual(Object.keys(events[0]), ['kind', 'index', 'name', 'scriptPath', 'outcomeType', 'returnedType', 'returnedLength', 'thrown']);
+  });
+
+  it('gives one child call in full as the trace records it', () => {
+    const trace = createChildTrace();
+    const inspection = inspectTrace(trace, undefined, 8);
+
+    assert.deepEqual(Object.keys(inspection), ['script', 'scenario', 'runtime', 'end', 'callCount', 'childCall']);
+    assert.deepEqual(inspection.childCall, { index: 8, name: null, scriptPath: './late.js', args: { n: 1 } });
+    assert.deepEqual(inspectTrace(trace, undefined, 7).childCall, trace.childCalls[7]);
+  });
+
+  it('rejects a child that is not the index of a child call, naming the child calls the simulation made', () => {
+    const severalChildCalls = 'The simulation made 9 child calls, so name a child call from 0 to 8';
+    const oneChildCall = { ...createReturnedTrace(0), childCalls: [{ index: 0, name: 'a', scriptPath: null }], events: [{ kind: 'child', index: 0 }] };
+
+    for (const child of [-1, 9, 1.5, '1', null, Number.NaN]) {
+      assert.throws(() => createInspection(createChildTrace(), undefined, child), (error) => error instanceof UsageError && error.message === severalChildCalls, String(child));
+    }
+    assert.throws(() => createInspection(oneChildCall, undefined, 1), { name: 'UsageError', message: 'The simulation made 1 child call, so the one child call is 0' });
+    assert.throws(() => createInspection({ ...createReturnedTrace(1), childCalls: [] }, undefined, 0), { name: 'UsageError', message: 'The simulation made no child call, and it ended as returned' });
+  });
+
+  it('rejects both a call and a child, and gives a refused trace its findings and no event for any child', () => {
+    const end = { kind: 'refused', findings: [] };
+    const refused = { ...HEAD, end, calls: [], childCalls: [], groups: [], phases: [], logs: [], events: [] };
+
+    assert.throws(() => createInspection(createChildTrace(), 0, 0), { name: 'UsageError', message: 'Name a call or a child call, not both' });
+    assert.deepEqual(inspectTrace(refused, undefined, 3), { ...HEAD, end, callCount: 0, events: [] });
+  });
+});
+
+describe('isIndexShape', () => {
   it('holds for a whole number of 0 or more and for no other value', () => {
-    for (const call of [0, 1, 1000]) assert.equal(isCallIndexShape(call), true, String(call));
-    for (const call of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1', null, undefined]) assert.equal(isCallIndexShape(call), false, String(call));
+    for (const index of [0, 1, 1000]) assert.equal(isIndexShape(index), true, String(index));
+    for (const index of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1', null, undefined]) assert.equal(isIndexShape(index), false, String(index));
   });
 });

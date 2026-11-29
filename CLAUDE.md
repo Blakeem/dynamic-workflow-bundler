@@ -41,7 +41,7 @@ One word per concept, in code, commands, messages and docs. Never use a second w
 | target | The name of a child call for `workflow('<name>')`, or the text of `scriptPath`, as the script gave it, for `workflow({ scriptPath })`. |
 | phase | The title the runtime groups a call under. `phase()` sets it for the calls after it, and a call's `phase` option sets it for that call alone. |
 | event | One call, child call, `phase()` invocation or log line of a trace. A trace lists its events in the order the script made them. |
-| inspection | What `dwfb inspect` shows of one trace: its events in order, or one call in full. |
+| inspection | What `dwfb inspect` shows of one trace: its events in order, or one call or child call in full. |
 | role | The fixed start of a call's label, which names the kind of agent, such as `review` in `review:u1`. |
 | item | The part of a call's label after its role that names what the call works on, such as `u1` in `review:u1`. |
 | throw site | One `throw new <Name>(...)` statement of a script, placed at the line and column of its `new` keyword. |

@@ -21,9 +21,10 @@ Commands:
                                    Run a workflow script against each scenario of a scenarios file, with
                                    no model call, and report each role, throw site, end state and phase
                                    that no scenario reaches.
-  inspect <script> [--scenarios <file>] [--scenario <name>] [--call <index>]
+  inspect <script> [--scenarios <file>] [--scenario <name>] [--call <index>] [--child <index>]
                                    Run a workflow script against one scenario with no model call, and
-                                   print the events of the simulation in order, or one call in full.
+                                   print the events of the simulation in order, or one call or child
+                                   call in full.
   locate <script> <line>[:<column>]
                                    Print the source line that a line of a built script comes from.
   map [<script>] [--scenarios <file>] [--out <file>]

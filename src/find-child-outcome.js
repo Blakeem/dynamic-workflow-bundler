@@ -150,7 +150,7 @@ function describeValue(value) {
 }
 
 /**
- * @param {PendingChildCall} childCall
+ * @param {Pick<PendingChildCall, 'index' | 'name' | 'scriptPath'>} childCall
  * @returns {string} Such as `child call 0 (name "gather-docs")` or `child call 1 (scriptPath "./child.js")`.
  */
 export function formatChildCallName(childCall) {

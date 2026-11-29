@@ -14,6 +14,7 @@ export const SCENARIOS = {
   reviewerDied: { respond: { draft: 'the draft', review: null } },
   answerUnanswered: { respond: { other: 'other answer' } },
   recordShared: { respond: { record: { items: ['kept'] } } },
+  docsGathered: { name: 'docs gathered', args: { topic: 'parsers' }, children: { 'gather-docs': { returns: { pages: ['intro', 'api'] } } } },
   schemaChecks: { respond: (call) => (call.opts?.schema ? { checked: true } : 'checked') },
   respondThrows: {
     respond: () => {
