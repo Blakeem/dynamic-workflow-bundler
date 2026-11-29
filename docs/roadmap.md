@@ -34,7 +34,7 @@ Status is one of `planned`, `building` or `done`.
 | 0.0.6 | Dead-agent sweep | `dwfb sweep` | Make one call of each role dead in turn. Report each role whose death the script does not show as its directive says. | done |
 | 0.0.7 | Runtime probe | `dwfb probe` | Write a workflow script that returns facts about the installed runtime. Report each fact that differs from what this tool simulates. | done |
 | 0.0.8 | Child workflows | `dwfb simulate`, `dwfb inspect`, `dwfb sweep` | Simulate a `workflow()` call with the child outcome that the scenario scripts. Show each child call of a trace and one child call in full. Report a sweep simulation that makes a child call another way than the scenario's own simulation. | done |
-| 0.0.9 | Schema rule | `dwfb validate` | Report a schema of an `agent()` call that the script writes as an object literal with `anyOf`, `oneOf` or `allOf` at its root, which the API refuses. | building |
+| 0.0.9 | Schema rule | `dwfb validate` | Report a schema of an `agent()` call that the script writes as an object literal with `anyOf`, `oneOf` or `allOf` at its root, which the API refuses. | done |
 
 ## Version 0.1.0: first release on npm
 
