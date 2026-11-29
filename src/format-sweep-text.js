@@ -1,6 +1,6 @@
 import { formatCount } from './format-count.js';
 import { formatFinding } from './format-finding.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { formatHiddenCharacters, quoteText } from './format-hidden-characters.js';
 import { formatUnreadLine } from './format-unread-line.js';
 
 /** @typedef {import('./sweep.js').SweepResult} SweepResult */
@@ -38,5 +38,5 @@ function formatRoleLine({ role, scenario, call, shown }) {
   const roleText = formatHiddenCharacters(role);
 
   if (scenario === null) return `  ${roleText}: not tested`;
-  return `  ${roleText}: ${shown ? 'shown' : 'not shown'}, call ${call} of "${formatHiddenCharacters(scenario)}"`;
+  return `  ${roleText}: ${shown ? 'shown' : 'not shown'}, call ${call} of ${quoteText(scenario)}`;
 }

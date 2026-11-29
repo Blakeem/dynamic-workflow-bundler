@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { createInspection } from '../src/create-inspection.js';
-import { formatHiddenCharacters } from '../src/format-hidden-characters.js';
+import { quoteText } from '../src/format-hidden-characters.js';
 import { formatInspectionText } from '../src/format-inspection-text.js';
 import { CONFIG_FILES_TEXT } from '../src/load-config.js';
 import { selectInspectScenario } from '../src/select-scenarios.js';
@@ -63,7 +63,7 @@ export async function runInspect(args) {
   problem = findScriptUsageProblem(values, positionals, 'inspects') ?? findEmptyInspectValueProblem(values);
   if (problem !== null) return printUsageError('dwfb inspect', `${problem}.\n\n${INSPECT_USAGE}`);
   if (values.call !== undefined && !CALL_INDEX_PATTERN.test(values.call)) {
-    return printUsageError('dwfb inspect', `The call "${formatHiddenCharacters(values.call)}" is not a whole number written in digits.\n\n${INSPECT_USAGE}`);
+    return printUsageError('dwfb inspect', `The call ${quoteText(values.call)} is not a whole number written in digits.\n\n${INSPECT_USAGE}`);
   }
 
   try {

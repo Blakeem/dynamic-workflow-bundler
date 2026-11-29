@@ -1,7 +1,7 @@
 import { CHECK_OUT_OF_STACK, CHECK_OUT_OF_STACK_CAUSE, findProblemWithinStack } from './compile-schema.js';
 import { describeObjectKind, findNonJsonValue, isPlainObject } from './find-non-json-value.js';
 import { formatCount } from './format-count.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { quoteText } from './format-hidden-characters.js';
 
 /** @typedef {import('./simulate.js').Respond} Respond */
 /** @typedef {import('./simulate.js').ScriptedReturn} ScriptedReturn */
@@ -64,7 +64,7 @@ function pickValue(respond, call, earlierCalls, callName) {
   if (key === null) return { value: undefined, source: 'respond', unansweredMessage: formatNoKeyMessage(callName, call.label) };
 
   const keyValue = respond[key];
-  const keyName = `key ${quote(key)}`;
+  const keyName = `key ${quoteText(key)}`;
 
   if (typeof keyValue === 'function') return callRespondFunction(keyValue, `the function of ${keyName}`, call, earlierCalls);
   if (!Array.isArray(keyValue)) return { value: keyValue, source: `${keyName} of respond`, unansweredMessage: null };
@@ -178,17 +178,9 @@ function formatNoKeyMessage(callName, label) {
  * @returns {string} Such as `call 2 (label "review")` or `call 0 (no label)`.
  */
 export function formatCallName(call) {
-  const labelText = call.label === null ? 'no label' : `label ${quote(call.label)}`;
+  const labelText = call.label === null ? 'no label' : `label ${quoteText(call.label)}`;
 
   return `call ${call.index} (${labelText})`;
-}
-
-/**
- * @param {string} text A label or a key, which the script or the scenario wrote.
- * @returns {string} The text in double quotes, with each character a terminal does not show as its escape.
- */
-function quote(text) {
-  return `"${formatHiddenCharacters(text)}"`;
 }
 
 /**

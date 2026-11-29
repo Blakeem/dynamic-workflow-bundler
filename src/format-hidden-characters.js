@@ -17,6 +17,14 @@ export function formatHiddenCharacters(text) {
 }
 
 /**
+ * @param {string} text
+ * @returns {string} The text in double quotes, with each character a terminal does not show as its escape.
+ */
+export function quoteText(text) {
+  return `"${formatHiddenCharacters(text)}"`;
+}
+
+/**
  * Writes each lone surrogate and each U+0000 as its JavaScript escape, such as \u{D83D}, and every other
  * character as it is, so that a document file holds the text and git reads the file as text.
  * @param {string} text

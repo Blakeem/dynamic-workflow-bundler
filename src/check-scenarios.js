@@ -1,4 +1,4 @@
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { quoteText } from './format-hidden-characters.js';
 import { isObject } from './is-object.js';
 import { checkScenario, SCENARIO_KEYS } from './simulate.js';
 import { UsageError } from './usage-error.js';
@@ -45,7 +45,7 @@ export function checkScenarios(value, scenariosPath) {
     const fileScenario = checkScenarioRow(value[index], `Scenario ${index + 1} of the scenarios file ${scenariosPath}`);
     const firstIndex = firstIndexes.get(fileScenario.name);
     if (firstIndex !== undefined) {
-      throw new UsageError(`Scenarios ${firstIndex + 1} and ${index + 1} of the scenarios file ${scenariosPath} are both named "${formatHiddenCharacters(fileScenario.name)}"`);
+      throw new UsageError(`Scenarios ${firstIndex + 1} and ${index + 1} of the scenarios file ${scenariosPath} are both named ${quoteText(fileScenario.name)}`);
     }
     firstIndexes.set(fileScenario.name, index);
     fileScenarios.push(fileScenario);

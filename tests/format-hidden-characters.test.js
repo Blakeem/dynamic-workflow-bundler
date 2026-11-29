@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatHiddenCharacters, formatUnwritableCharacters } from '../src/format-hidden-characters.js';
+import { formatHiddenCharacters, formatUnwritableCharacters, quoteText } from '../src/format-hidden-characters.js';
 
 describe('formatHiddenCharacters', () => {
   it('writes each control, format, line separator and paragraph separator character as its JavaScript escape', () => {
@@ -25,6 +25,13 @@ describe('formatHiddenCharacters', () => {
     assert.equal(formatHiddenCharacters(text), text);
     assert.equal(formatHiddenCharacters(formatHiddenCharacters('a\u0000b')), 'a\\u{0000}b');
     assert.equal(formatHiddenCharacters(''), '');
+  });
+});
+
+describe('quoteText', () => {
+  it('writes the text in double quotes with each character a terminal does not show as its escape', () => {
+    assert.equal(quoteText('a\u0000b\u001B '), '"a\\u{0000}b\\u{001B} "');
+    assert.equal(quoteText(''), '""');
   });
 });
 

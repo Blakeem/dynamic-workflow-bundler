@@ -1,5 +1,5 @@
 import { formatCallName } from './find-scripted-return.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { quoteText } from './format-hidden-characters.js';
 import { simulate, simulateWithDeadCall } from './simulate.js';
 import { UsageError } from './usage-error.js';
 
@@ -21,7 +21,7 @@ export async function simulateFileScenario(script, { name, scenario }, scenarios
     return await (deadCall === null ? simulate({ script, scenario }) : simulateWithDeadCall({ script, scenario }, deadCall.index));
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
-    const failure = new UsageError(`The simulation of ${script} with the scenario "${formatHiddenCharacters(name)}" of ${scenariosFile}${deadText} cannot run. ${error.message}`);
+    const failure = new UsageError(`The simulation of ${script} with the scenario ${quoteText(name)} of ${scenariosFile}${deadText} cannot run. ${error.message}`);
     failure.cause = error;
     throw failure;
   }

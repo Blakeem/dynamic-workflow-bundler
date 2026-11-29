@@ -1,4 +1,4 @@
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { quoteText } from './format-hidden-characters.js';
 import { UsageError } from './usage-error.js';
 
 /**
@@ -12,7 +12,7 @@ export function selectScenarios(fileScenarios, name, scenariosFile) {
   const namedScenarios = fileScenarios.filter((fileScenario) => fileScenario.name === name);
 
   if (name === undefined) return fileScenarios;
-  if (namedScenarios.length === 0) throw new UsageError(`The scenarios file ${scenariosFile} holds no scenario named "${formatHiddenCharacters(name)}"`);
+  if (namedScenarios.length === 0) throw new UsageError(`The scenarios file ${scenariosFile} holds no scenario named ${quoteText(name)}`);
 
   return namedScenarios;
 }
@@ -25,7 +25,7 @@ export function selectScenarios(fileScenarios, name, scenariosFile) {
  *   scenario of the file, as `dwfb inspect` runs one scenario.
  */
 export function selectInspectScenario(fileScenarios, name, scenariosFile) {
-  const names = fileScenarios.map((fileScenario) => `"${formatHiddenCharacters(fileScenario.name)}"`);
+  const names = fileScenarios.map((fileScenario) => quoteText(fileScenario.name));
 
   if (name !== undefined) return selectScenarios(fileScenarios, name, scenariosFile)[0];
   if (fileScenarios.length === 1) return fileScenarios[0];

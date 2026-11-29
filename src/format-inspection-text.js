@@ -2,7 +2,7 @@ import { AGENT_CALL_LIMIT, isPastCallLimit } from './contract.js';
 import { formatCallName } from './find-scripted-return.js';
 import { formatCount } from './format-count.js';
 import { formatFinding } from './format-finding.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { formatHiddenCharacters, quoteText } from './format-hidden-characters.js';
 import { formatTraceLine } from './format-trace-line.js';
 
 const LATE_CALL_LINE = 'no return, since the script had settled and the scenario holds no usable scripted return for this call';
@@ -29,7 +29,7 @@ export function formatInspectionText(simulation, inspection) {
  * @returns {string} One line, since each title, text and label goes through formatHiddenCharacters.
  */
 function formatEventLine(event) {
-  if (event.kind === 'phase') return `phase "${formatHiddenCharacters(event.title)}"`;
+  if (event.kind === 'phase') return `phase ${quoteText(event.title)}`;
   if (event.kind === 'log') return `log ${formatHiddenCharacters(event.text)}`;
   return formatCallEventLine(event);
 }
@@ -41,7 +41,7 @@ function formatEventLine(event) {
 function formatCallEventLine(event) {
   const parts = [];
 
-  if (event.phase !== null) parts.push(`phase "${formatHiddenCharacters(event.phase)}"`);
+  if (event.phase !== null) parts.push(`phase ${quoteText(event.phase)}`);
   if (event.group !== null) parts.push(formatGroupPart(event.group));
   parts.push(`prompt of ${formatCount(event.promptLength, 'character')}`, formatReturnedPart(event));
 
@@ -75,7 +75,7 @@ function formatReturnedPart({ returnedType, returnedLength }) {
  */
 function formatInspectionCallText({ script, scenario }, call, end) {
   const { phase, group, opts, prompt } = call;
-  const phaseLine = phase === null ? 'phase: none' : `phase: "${formatHiddenCharacters(phase)}"`;
+  const phaseLine = phase === null ? 'phase: none' : `phase: ${quoteText(phase)}`;
   // A trace gives null opts both for no options and for options JSON cannot hold, such as a BigInt.
   const optionsText = opts === null ? 'options: none, or options that JSON cannot hold\n' : `options:\n${JSON.stringify(opts, null, 2)}\n`;
 

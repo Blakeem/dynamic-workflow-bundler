@@ -1,6 +1,6 @@
 import { findRole } from './find-role.js';
 import { formatCallName } from './find-scripted-return.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { quoteText } from './format-hidden-characters.js';
 import { formatSimulationEnd } from './format-simulation-end.js';
 import { isObject } from './is-object.js';
 import { isUnfinishedTrace } from './is-unfinished-trace.js';
@@ -215,7 +215,7 @@ function readSimulationPath(simulation, roles, throwSites) {
  */
 function formatRoleList(roles) {
   if (roles.length === 0) return 'which has no role';
-  return `whose roles are ${roles.map((role) => `"${formatHiddenCharacters(role)}"`).join(', ')}`;
+  return `whose roles are ${roles.map(quoteText).join(', ')}`;
 }
 
 /**
@@ -231,7 +231,7 @@ function readReturnedEnd(value, endState) {
   if (statusLabel === null && endStateLabel === null) return { reason: 'the script returned no status that is a non-empty string, and the scenario names no endState' };
   if (statusLabel === null) return createEnd(/** @type {string} */ (endStateLabel), 'scenario');
   if (endStateLabel !== null && endStateLabel !== statusLabel) {
-    return { reason: `the script returned the status "${formatHiddenCharacters(/** @type {string} */ (status))}", which differs from the scenario's endState "${formatHiddenCharacters(/** @type {string} */ (endState))}"` };
+    return { reason: `the script returned the status ${quoteText(/** @type {string} */ (status))}, which differs from the scenario's endState ${quoteText(/** @type {string} */ (endState))}` };
   }
   return createEnd(statusLabel, 'returned');
 }

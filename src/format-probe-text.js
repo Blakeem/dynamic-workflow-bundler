@@ -1,5 +1,5 @@
 import { formatCount } from './format-count.js';
-import { formatHiddenCharacters } from './format-hidden-characters.js';
+import { quoteText } from './format-hidden-characters.js';
 
 /** @typedef {import('./probe.js').ProbeWriteResult} ProbeWriteResult */
 /** @typedef {import('./probe.js').ProbeCheckResult} ProbeCheckResult */
@@ -33,16 +33,8 @@ export function formatProbeText(result) {
  *   quoted, so that a leading or trailing space and an empty text show.
  */
 function formatDifferenceLines({ fact, runtime, expected }) {
-  const runtimeText = runtime === null ? 'not in the report' : quote(runtime);
-  const expectedText = expected === null ? 'not known to this version of dwfb' : quote(expected);
+  const runtimeText = runtime === null ? 'not in the report' : quoteText(runtime);
+  const expectedText = expected === null ? 'not known to this version of dwfb' : quoteText(expected);
 
-  return [quote(fact), `  runtime:  ${runtimeText}`, `  expected: ${expectedText}`];
-}
-
-/**
- * @param {string} text A fact or its text, which the probe report or this tool holds.
- * @returns {string} The text in double quotes, with each character a terminal does not show as its escape.
- */
-function quote(text) {
-  return `"${formatHiddenCharacters(text)}"`;
+  return [quoteText(fact), `  runtime:  ${runtimeText}`, `  expected: ${expectedText}`];
 }
