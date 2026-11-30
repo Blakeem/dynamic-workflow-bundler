@@ -118,9 +118,19 @@ Add a row before a new concept gets a name in code.
 - **Refuse, never guess.** When the tool cannot prove that a built script behaves as its source does, it
   stops with a finding.
 
+## Documentation
+
+- `README.md` holds what a user does and stays short. `docs/<command>.md` holds the reference of one command.
+  An AI assistant that builds a workflow is the main reader of a doc file, and the package ships `docs/`.
+- A change of a command's behavior changes its doc file in the same commit.
+- A new command gets a doc file, a row of the command table of `README.md` and the tests that run the examples
+  of its doc file.
+- `tests/dwfb.test.js` and `tests/contract.test.js` run the examples of the README quick start and of the doc
+  files, and compare the output each example shows.
+
 ## Code
 
-- JavaScript for Node 22 and later, ES modules. The dependencies are the `acorn` parser and the `ajv` JSON
+- JavaScript for Node 24 and later, ES modules. The dependencies are the `acorn` parser and the `ajv` JSON
   Schema validator, each pinned to an exact version. Read code structure from the syntax tree of `acorn`,
   never from a text pattern, since a pattern also matches inside a prompt string. `ajv` checks a call's
   schema and a scripted return as the runtime checks them, and of the files under `src/` and `bin/`,
@@ -143,6 +153,6 @@ Add a row before a new concept gets a name in code.
 ## Versions
 
 - Each roadmap item that lands raises the patch version. `docs/roadmap.md` records the version of each item.
-- `package.json` stays `"private": true` until version 0.1.0, which is the first npm release. The owner
-  publishes it.
+- Version 0.1.0 is the first npm release. A later version reaches npm when the owner publishes a GitHub
+  release, through `.github/workflows/publish.yml`, which checks that the release tag equals `v<version>`.
 - Each version gets a git tag `v<version>`.

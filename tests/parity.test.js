@@ -83,8 +83,8 @@ async function checkCase(parityCase) {
     assert.ok(isEqual, `ES modules give ${JSON.stringify(reference)}, and the built script gives ${JSON.stringify(built)}`);
     return;
   }
-  assert.ok(!isEqual, `The built script now gives what ES modules give, ${JSON.stringify(built)}, so the deviation "${parityCase.difference}" is gone. Mark the case equal and remove the deviation from README.md`);
-  assert.deepEqual(built, parityCase.actual, `The built script gives a result other than the deviation "${parityCase.difference}" states. Update the case and README.md`);
+  assert.ok(!isEqual, `The built script now gives what ES modules give, ${JSON.stringify(built)}, so the deviation "${parityCase.difference}" is gone. Mark the case equal and remove the deviation from docs/build.md`);
+  assert.deepEqual(built, parityCase.actual, `The built script gives a result other than the deviation "${parityCase.difference}" states. Update the case and docs/build.md`);
 }
 
 describe('parity of a built script with ES modules', () => {

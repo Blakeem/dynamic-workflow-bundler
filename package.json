@@ -25,13 +25,14 @@
   },
   "files": [
     "bin",
+    "docs",
     "probes",
     "src",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "test": "node --test"

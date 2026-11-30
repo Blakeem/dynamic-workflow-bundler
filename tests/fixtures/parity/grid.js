@@ -1,7 +1,7 @@
 /** @typedef {import('./cases.js').ParityCase} ParityCase */
 
 /**
- * @typedef {object} ExportForm An export form that README.md lists as working.
+ * @typedef {object} ExportForm An export form that docs/build.md lists as working.
  * @property {string} name
  * @property {string} declarations Lines above the export statement, which it may need.
  * @property {string} statement The export statement of the name `value`, or of the default, with no closing `;`.

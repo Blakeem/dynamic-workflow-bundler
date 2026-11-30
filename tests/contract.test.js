@@ -7,13 +7,11 @@ import { checkContract } from '../src/check-contract.js';
 import { AGENT_CALL_LIMIT, CONTRACT_RULES, CONTRACT_RUNTIME_VERSION, isPastCallLimit, RUNTIME_GLOBAL_NAMES, RUNTIME_INHERITED_GLOBAL_NAMES } from '../src/contract.js';
 import { FIXES } from '../src/finding.js';
 import { CONTRACT_CASES } from './fixtures/contract/cases.js';
-import { sliceMarkdownSection } from './support/slice-markdown-section.js';
 
 const CASE_FOLDER = fileURLToPath(new URL('./fixtures/contract/cases/', import.meta.url));
 // The probe set holds no script for these two rules, so tests/check-contract.test.js covers them.
 const RULES_WITHOUT_CASE = new Set(['script-too-large', 'source-too-deep']);
-const README = new URL('../README.md', import.meta.url);
-const VALIDATE_SECTION_HEADING = '\n## dwfb validate\n';
+const VALIDATE_DOC = new URL('../docs/validate.md', import.meta.url);
 const RULE_ROW_PATTERN = /^\| `(?<id>[a-z]+(?:-[a-z]+)*)` \|/gm;
 
 describe('contract cases', () => {
@@ -49,11 +47,11 @@ describe('contract rule table', () => {
     assert.ok(Object.isFrozen(CONTRACT_RULES) && CONTRACT_RULES.every(Object.isFrozen));
   });
 
-  it('holds the ids of the rule table of the README section on dwfb validate, in its order', async () => {
-    const readme = await readFile(README, 'utf8');
-    const readmeIds = [...sliceMarkdownSection(readme, VALIDATE_SECTION_HEADING).matchAll(RULE_ROW_PATTERN)].map((match) => match.groups.id);
+  it('holds the ids of the rule table of docs/validate.md, in its order', async () => {
+    const doc = await readFile(VALIDATE_DOC, 'utf8');
+    const docIds = [...doc.matchAll(RULE_ROW_PATTERN)].map((match) => match.groups.id);
 
-    assert.deepEqual(readmeIds, CONTRACT_RULES.map((rule) => rule.id));
+    assert.deepEqual(docIds, CONTRACT_RULES.map((rule) => rule.id));
   });
 
   it('lists 76 distinct runtime global names', () => {
