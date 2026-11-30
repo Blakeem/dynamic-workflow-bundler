@@ -47,6 +47,7 @@ Every item above is done, and the package is published.
 | Version | Item | Command | Scope | Status |
 |---|---|---|---|---|
 | 0.1.1 | Schema rule for modules | `dwfb validate`, `dwfb build` | Report a schema that an `agent()` call takes from a module, at the keyword in that module. | done |
+| 0.1.2 | One path form under each spelling of the working directory | `dwfb build`, `dwfb locate` | Name a path under the working directory the same way when the working directory is reached through a link or a Windows short name. The package needs Node.js 24 and holds the reference of each command in `docs/`. | done |
 
 ## Possible later features
 
