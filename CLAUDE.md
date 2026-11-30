@@ -121,12 +121,13 @@ Add a row before a new concept gets a name in code.
 ## Documentation
 
 - `README.md` holds what a user does and stays short. `docs/<command>.md` holds the reference of one command.
-  An AI assistant that builds a workflow is the main reader of a doc file, and the package ships `docs/`.
+  An AI assistant that builds a workflow is the main reader of a doc file. The package ships `docs/`.
 - A change of a command's behavior changes its doc file in the same commit.
 - A new command gets a doc file, a row of the command table of `README.md` and the tests that run the examples
   of its doc file.
-- `tests/dwfb.test.js` and `tests/contract.test.js` run the examples of the README quick start and of the doc
-  files, and compare the output each example shows.
+- `tests/dwfb.test.js` runs the README quick start and each `$ dwfb` example of the doc files other than
+  `docs/locate.md` and `docs/validate.md`, and compares the output each example shows.
+  `tests/contract.test.js` compares the rule table of `docs/validate.md` with the rules of the contract.
 
 ## Code
 
