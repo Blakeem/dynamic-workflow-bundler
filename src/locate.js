@@ -13,7 +13,7 @@ import { CONFIG_FILES_TEXT, loadCommandConfig } from './load-config.js';
 import { MISSING_FILE_CODES } from './load-sources.js';
 import { formatOversizeReason } from './read-byte-limit.js';
 import { readScript } from './read-script.js';
-import { findRealPath, formatRealDisplayPath } from './real-path.js';
+import { findRealPath, formatRealDisplayPath, formatSpelledDisplayPath } from './real-path.js';
 import { countLines } from './source-position.js';
 import { UsageError } from './usage-error.js';
 
@@ -114,8 +114,8 @@ function isCount(value) {
  * @param {string} script
  * @param {{ path: string | null, hasSyntaxError: boolean }} banner The script's banner, as findBanner gives it.
  * @param {string | undefined} config
- * @returns {Promise<ScriptWorkflow>} The entry, as formatDisplayPath gives it, and the banner of the config
- *   file's workflow, or true for an entry the banner names.
+ * @returns {Promise<ScriptWorkflow>} The entry of the config file's workflow, as formatDisplayPath gives it, with
+ *   that workflow's banner, or the entry the banner names, as formatSpelledDisplayPath gives it, with true.
  */
 async function findScriptWorkflow(script, banner, config) {
   const noBannerReason = banner.hasSyntaxError ? 'does not parse' : 'has no banner';
@@ -129,24 +129,27 @@ async function findScriptWorkflow(script, banner, config) {
       throw new UsageError(`The banner of the script ${script} names no relative path, so name the entry it is built from with --entry <file>`);
     }
     const bannerEntry = resolve(await findRealPath(dirname(resolve(script))), banner.path);
+    // bannerEntry holds the real path of the script's folder, which a working directory spelled through a link or
+    // by a Windows short name does not share, so a text comparison with that spelling would climb out of it.
+    const displayBannerEntry = await formatSpelledDisplayPath(bannerEntry);
     try {
       bannerEntryStats = await stat(bannerEntry);
     } catch (error) {
       if (error.code === 'ELOOP') {
-        throw new UsageError(`The banner of the script ${script} names the entry ${formatDisplayPath(bannerEntry)}, which is a link that loops, so name the entry it is built from with --entry <file>`);
+        throw new UsageError(`The banner of the script ${script} names the entry ${displayBannerEntry}, which is a link that loops, so name the entry it is built from with --entry <file>`);
       }
       if (!MISSING_FILE_CODES.has(error.code)) throw error;
     }
     if (bannerEntryStats === null) {
-      throw new UsageError(`The banner of the script ${script} names the entry ${formatDisplayPath(bannerEntry)}, which does not exist, so name the entry it is built from with --entry <file>`);
+      throw new UsageError(`The banner of the script ${script} names the entry ${displayBannerEntry}, which does not exist, so name the entry it is built from with --entry <file>`);
     }
     if (!bannerEntryStats.isFile()) {
-      throw new UsageError(`The banner of the script ${script} names the entry ${formatDisplayPath(bannerEntry)}, which is not a file, so name the entry it is built from with --entry <file>`);
+      throw new UsageError(`The banner of the script ${script} names the entry ${displayBannerEntry}, which is not a file, so name the entry it is built from with --entry <file>`);
     }
     if ((await findRealPath(bannerEntry)) === (await findRealPath(resolve(script)))) {
       throw new UsageError(`The banner of the script ${script} names the script itself as its entry, so name the entry it is built from with --entry <file>`);
     }
-    return { entry: formatDisplayPath(bannerEntry), banner: true };
+    return { entry: displayBannerEntry, banner: true };
   }
   // A script whose banner names its entry needs no config file, so two config files do not stop it.
   commandConfig = await loadCommandConfig(config);

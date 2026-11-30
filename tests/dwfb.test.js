@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -13,6 +13,7 @@ import { map as mapLibrary } from '../src/map.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { listMissingGlobalNames } from '../src/run-simulation.js';
 import { snapshot as snapshotLibrary } from '../src/snapshot.js';
+import { readShortPath } from './support/read-short-path.js';
 import { runCommand } from './support/run-command.js';
 import { sliceMarkdownSection } from './support/slice-markdown-section.js';
 import { writeSizedFile } from './support/write-sized-file.js';
@@ -906,6 +907,33 @@ describe('dwfb locate', () => {
     assert.deepEqual({ status, stderr }, { status: 1, stderr: '' });
     assert.equal(stdout, `dist/review.js:${checklistLine}:1 script-stale The script differs from the script the build gives. Run dwfb build workflows/review/entry.js --out dist/review.js, since the line numbers may not match the source.\n`);
     assert.equal(runCommand(['locate', 'dist/review.js', '1'], folder).status, 0);
+  });
+
+  it('names the entry of the command that rewrites a stale script from a working directory reached through a link', async () => {
+    const { folder } = await buildProjectFixture();
+    const linkFolder = join(await makeTemporaryFolder(), 'link');
+    const checklist = join(folder, 'workflows', 'review', 'checklist.md');
+    await writeFile(checklist, (await readFile(checklist, 'utf8')).replace('Each message', 'Every message'));
+    await symlink(folder, linkFolder, 'junction');
+
+    const { status, stdout, stderr } = runCommand(['locate', 'dist/review.js', '1'], linkFolder);
+
+    assert.deepEqual({ status, stderr }, { status: 1, stderr: '' });
+    assert.match(stdout, / Run dwfb build workflows\/review\/entry\.js --out dist\/review\.js, since/);
+  });
+
+  it('names the entry of the command that rewrites a stale script from a working directory named by a Windows short name', async (context) => {
+    const { folder } = await buildProjectFixture();
+    const realFolder = await realpath(folder);
+    const shortFolder = readShortPath(realFolder);
+    if (shortFolder === '' || shortFolder.toLowerCase() === realFolder.toLowerCase()) return context.skip('this volume has no short names');
+    const checklist = join(folder, 'workflows', 'review', 'checklist.md');
+    await writeFile(checklist, (await readFile(checklist, 'utf8')).replace('Each message', 'Every message'));
+
+    const { status, stdout, stderr } = runCommand(['locate', 'dist/review.js', '1'], shortFolder);
+
+    assert.deepEqual({ status, stderr }, { status: 1, stderr: '' });
+    assert.match(stdout, / Run dwfb build workflows\/review\/entry\.js --out dist\/review\.js, since/);
   });
 
   it('exits 2 for a missing script or line, a line that is not a whole number of 1 or more, is too large or lies past the script, and an empty option', async () => {

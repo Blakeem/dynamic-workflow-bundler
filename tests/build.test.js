@@ -682,7 +682,8 @@ describe('build edge forms', () => {
   });
 
   it('reports an import of a folder, of a path with an encoded slash, and of the entry', async () => {
-    const folder = await makeTemporaryFolder();
+    // The cycle names each module by its real path, which a temporary folder named by a short name differs from.
+    const folder = await realpath(await makeTemporaryFolder());
     await mkdir(join(folder, 'folder.js'));
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport './folder.js';\nimport './a%2Fb.js';\nimport './back.js';\n");
     await writeFile(join(folder, 'back.js'), "import './entry.js';\n");

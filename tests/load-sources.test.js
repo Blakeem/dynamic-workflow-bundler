@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -7,6 +6,7 @@ import { after, describe, it } from 'node:test';
 import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { loadSources } from '../src/load-sources.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
+import { readShortPath } from './support/read-short-path.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
 const temporaryFolders = [];
@@ -327,14 +327,4 @@ async function writeLinkLoop(folder) {
     throw error;
   }
   return true;
-}
-
-/**
- * @param {string} path An existing file or folder.
- * @returns {string} Its Windows short path, or '' on another platform.
- */
-function readShortPath(path) {
-  if (process.platform !== 'win32') return '';
-  const command = `"for %I in ("${path}") do @echo %~sI"`;
-  return execFileSync('cmd.exe', ['/d', '/s', '/c', command], { encoding: 'utf8', windowsVerbatimArguments: true }).trim();
 }

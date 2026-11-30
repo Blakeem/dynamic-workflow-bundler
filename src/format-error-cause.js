@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatDisplayPath } from './display-path.js';
-import { findRealPath, formatRealDisplayPath } from './real-path.js';
+import { findRealPath, formatRealDisplayPath, formatSpelledDisplayPath } from './real-path.js';
 
 // Command output holds no absolute path. Node's load errors quote a module path, end the importing file's path
 // after "imported from" at a semicolon or the line's end, and leave other paths bare, which end at a space.
@@ -55,7 +54,7 @@ export async function formatErrorCause(error) {
  * that quotes a regular expression, can hold text that looks like a path.
  * @param {string} token An absolute path or file URL, with any punctuation that follows it in the message.
  * @returns {Promise<string>} The real path relative to the real path of the working directory, since Node's
- *   message names real paths, else the path as formatDisplayPath gives it, with the punctuation kept.
+ *   message names real paths, else the path as formatSpelledDisplayPath gives it, with the punctuation kept.
  */
 async function formatPathToken(token) {
   const [, pathText, punctuation] = /** @type {RegExpExecArray} */ (TRAILING_PUNCTUATION_PATTERN.exec(token));
@@ -78,10 +77,10 @@ async function formatPathToken(token) {
     displayPath = await formatRealDisplayPath(await findRealPath(file));
   } catch {
     // A realpath error, such as for a link that loops, would hide the failure, so the path keeps its spelling.
-    return `${formatDisplayPath(file)}${punctuation}`;
+    return `${await formatSpelledDisplayPath(file)}${punctuation}`;
   }
   // A real path on another drive than the working directory has no relative form, so the path keeps its spelling.
-  if (isAbsolute(displayPath)) return `${formatDisplayPath(file)}${punctuation}`;
+  if (isAbsolute(displayPath)) return `${await formatSpelledDisplayPath(file)}${punctuation}`;
 
   return `${displayPath}${punctuation}`;
 }

@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { formatDisplayPath, formatForwardSlashes } from './display-path.js';
 import { MISSING_FILE_CODES } from './load-sources.js';
 
@@ -41,6 +41,38 @@ export async function formatRealDisplayPath(path) {
   const realRelativePath = relative(workFolder, join(realFolder, basename(absolutePath)));
 
   if (isAbsolute(realRelativePath)) return formatDisplayPath(path);
+
+  return formatForwardSlashes(realRelativePath) || '.';
+}
+
+/**
+ * Gives a path that may hold the real path of the working directory, such as a path that Node's module loader
+ * names, relative to the working directory. No name of the path resolves, so a link below the working directory
+ * keeps its spelling.
+ * @param {string} path Absolute, or relative to the working directory.
+ * @returns {Promise<string>} For a path under the real path of the working directory, the path from there, with
+ *   forward slashes and `.` for that folder itself, which resolves from the working directory under each spelling
+ *   of it, such as through a link or by a Windows short name. For any other path, and when the folders above the
+ *   working directory cannot be read, the form formatDisplayPath gives, since a caller names the path in a message
+ *   that such an error would hide.
+ */
+export async function formatSpelledDisplayPath(path) {
+  let workFolder = null;
+  let realRelativePath = '';
+  let isUnderWorkFolder = false;
+
+  try {
+    workFolder = await realpath(process.cwd());
+  } catch {
+    return formatDisplayPath(path);
+  }
+
+  realRelativePath = relative(workFolder, resolve(path));
+  // The running platform's rules, for a path that the tool or Node's module loader wrote: relative() gives an
+  // absolute path for another Windows drive, and `..` as an entire segment for a folder above, never `..cache`.
+  isUnderWorkFolder = !isAbsolute(realRelativePath) && realRelativePath !== '..' && !realRelativePath.startsWith(`..${sep}`);
+
+  if (!isUnderWorkFolder) return formatDisplayPath(path);
 
   return formatForwardSlashes(realRelativePath) || '.';
 }

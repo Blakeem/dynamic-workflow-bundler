@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, parse, relative } from 'node:path';
 import { describe, it } from 'node:test';
@@ -10,6 +10,7 @@ import { loadConfig } from 'dynamic-workflow-bundler';
 import { formatForwardSlashes } from '../src/display-path.js';
 import { IS_MODULE_SYNTAX_DETECTED } from '../src/import-module-file.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
+import { readShortPath } from './support/read-short-path.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
 const CONFIG_FIXTURES = fileURLToPath(new URL('./fixtures/config/', import.meta.url));
@@ -24,6 +25,16 @@ const CONFIG_FIXTURES = fileURLToPath(new URL('./fixtures/config/', import.meta.
 function runLoadConfig(cwd, configFile) {
   const code = `import { loadConfig } from '${new URL('../src/index.js', import.meta.url).href}'; await loadConfig('${configFile}').catch((error) => process.stdout.write(error.message));`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd, encoding: 'utf8' }).stdout;
+}
+
+/**
+ * Node's module loader names each file by its real path, which differs from the spelling of a temporary folder
+ * that the system names through a link or by a Windows short name.
+ * @param {string} folder An existing folder.
+ * @returns {Promise<string>} The folder as a load error names it from the working directory.
+ */
+async function formatLoaderFolder(folder) {
+  return formatForwardSlashes(relative(process.cwd(), await realpath(folder)));
 }
 
 /**
@@ -111,7 +122,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
   it('names each file of a load failure by its entire path when a folder name holds a space', async () => {
     const parentFolder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
     const folder = join(parentFolder, 'my project');
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = `${await formatLoaderFolder(parentFolder)}/my project`;
 
     try {
       await mkdir(folder);
@@ -127,7 +138,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names the line of a syntax error in a config file that loads as CommonJS, and follows none of its imports', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'package.json'), '{ "type": "commonjs" }\n');
@@ -175,7 +186,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names the line of a syntax error in a config file of a package with no "type" that fails both parses, as Node reparses it as an ES module', { skip: !IS_MODULE_SYNTAX_DETECTED }, async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'package.json'), '{ "private": true }\n');
@@ -209,7 +220,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('finds the file that does not parse in the depth-first order Node loads, before an import Node never reached', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
@@ -226,7 +237,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('reads an import of READ_BYTE_LIMIT bytes to find the syntax error, and names an import one byte larger with its size', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
     const configText = "import './a.mjs';\n\nexport default { workflows: [] };\n";
 
     try {
@@ -248,7 +259,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('passes an import larger than READ_BYTE_LIMIT to name the CommonJS file Node compiled, and names that file with its size when it is larger', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
     const largeModuleText = `export const a = '${'a'.repeat(READ_BYTE_LIMIT)}';\n`;
     const largeCommonJsText = `const = ;\n//${'a'.repeat(READ_BYTE_LIMIT)}\n`;
 
@@ -270,7 +281,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names an ES module larger than READ_BYTE_LIMIT when the search reaches no CommonJS file that fails', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
     const largeModuleText = `import './bad.cjs';\nexport const a = '${'a'.repeat(READ_BYTE_LIMIT)}';\n`;
 
     try {
@@ -288,7 +299,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('passes a CommonJS import larger than READ_BYTE_LIMIT that Node\'s error does not name, and names no such file', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
     const largeCommonJsText = `module.exports = '${'a'.repeat(READ_BYTE_LIMIT)}';\n`;
 
     try {
@@ -310,7 +321,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names an ES module that does not parse ahead of an earlier CommonJS import, which Node compiles only as it runs it', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await mkdir(join(folder, 'sub'));
@@ -364,7 +375,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names the place of module syntax in a CommonJS import of an ES config file, with the recovery its ending allows', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await mkdir(join(folder, 'sub'));
@@ -414,7 +425,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names an import of a package with no "type" whose only module syntax is nested, as Node reparses it as an ES module', { skip: !IS_MODULE_SYNTAX_DETECTED }, async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'package.json'), '{ "private": true }\n');
@@ -485,6 +496,42 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
     }
   });
 
+  it('names a path of a load error by its spelling from a working directory reached through a link, when its real folder is on another drive', async (context) => {
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-config-')));
+    const otherDriveFolder = fileURLToPath(new URL('./fixtures/', import.meta.url));
+
+    try {
+      if (parse(otherDriveFolder).root.toLowerCase() === parse(folder).root.toLowerCase()) {
+        return context.skip('the fixtures sit on the drive of the temporary folder');
+      }
+      await mkdir(join(folder, 'real'));
+      await symlink(otherDriveFolder, join(folder, 'real', 'other-drive'), 'junction');
+      await symlink(join(folder, 'real'), join(folder, 'link'), 'junction');
+      await writeFile(join(folder, 'real', 'dwfb.config.mjs'), "import './other-drive/absent.js';\n\nexport default { workflows: [] };\n");
+      assert.equal(runLoadConfig(join(folder, 'link'), 'dwfb.config.mjs'), "The config file dwfb.config.mjs does not load. Cannot find module 'other-drive/absent.js' imported from dwfb.config.mjs");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('names a path of a load error by its spelling from a working directory named by a Windows short name, when its real folder is on another drive', async (context) => {
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-config-')));
+    const otherDriveFolder = fileURLToPath(new URL('./fixtures/', import.meta.url));
+
+    try {
+      const shortFolder = readShortPath(folder);
+      if (shortFolder === '' || shortFolder.toLowerCase() === folder.toLowerCase()) return context.skip('this volume has no short names');
+      if (parse(otherDriveFolder).root.toLowerCase() === parse(folder).root.toLowerCase()) {
+        return context.skip('the fixtures sit on the drive of the temporary folder');
+      }
+      await symlink(otherDriveFolder, join(folder, 'other-drive'), 'junction');
+      await writeFile(join(folder, 'dwfb.config.mjs'), "import './other-drive/absent.js';\n\nexport default { workflows: [] };\n");
+      assert.equal(runLoadConfig(shortFolder, 'dwfb.config.mjs'), "The config file dwfb.config.mjs does not load. Cannot find module 'other-drive/absent.js' imported from dwfb.config.mjs");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('names a path of a thrown message by its spelling when a folder of it is a link that loops', async (context) => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
     const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
@@ -505,7 +552,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names no absolute path and keeps a quoted slash in the message for an import with an encoded slash', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'dwfb.config.mjs'), "import './a%2Fb.js';\n\nexport default { workflows: [] };\n");
@@ -520,7 +567,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('finds the file that does not parse before an import that names no file path', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'bad.mjs'), 'export const x = ;\n');
@@ -536,7 +583,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names the package.json of a CommonJS config file in a "type": "module" package by its relative path', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
@@ -564,7 +611,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names the file that does not parse for a config file of a package with no "type", which Node loads as an ES module', { skip: !IS_MODULE_SYNTAX_DETECTED }, async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const displayFolder = formatForwardSlashes(relative(process.cwd(), folder));
+    const displayFolder = await formatLoaderFolder(folder);
 
     try {
       await mkdir(join(folder, 'rows'));
