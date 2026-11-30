@@ -5,7 +5,13 @@ Build, validate and simulate dynamic workflow scripts for Claude Code.
 A dynamic workflow is one JavaScript file. The Workflow runtime loads no second file, so a large workflow
 is one long script, and two workflows cannot share code. This tool removes that limit at build time.
 
-**Status:** in development and not yet on npm. The [roadmap](docs/roadmap.md) lists what is built.
+## Install
+
+```
+npm install --save-dev dynamic-workflow-bundler
+```
+
+The package needs Node.js 22 or later. It installs the command `dwfb`, so `npx dwfb build` runs a build. The [roadmap](docs/roadmap.md) lists what is built.
 
 ## Commands
 
