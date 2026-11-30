@@ -224,16 +224,29 @@ The rules were measured on Claude Code 2.1.332, and a rule may differ on another
 
 The command reads one argument, the schema of an `agent()` call, for `schema-api-refused`. It does not check the other arguments of `agent`, the arguments of `parallel`, `pipeline`, `phase`, `log` and `workflow`, the script's return value, or the 30 second limit on code that does not yield. Each depends on values that exist only when the script runs. A rule reads the direct form of the code only. So `Date.now()` gets a finding, and `const { now } = Date; now()` or `(0, eval)('1')` gets none, although each throws. The clock and random rules report each place that names `Date.now` or `Math.random`, called there or not, since the function throws wherever it is called.
 
-`schema-api-refused` reads source text and runs no code. It reads a call of `agent` when the script does not declare `agent`, the first argument is no spread and the second argument is an object literal. The last `schema` key of that object gives the schema. The rule reads a schema that the script writes in one of two forms:
+`schema-api-refused` reads source text and runs no code. It reads a call of `agent` when the script does not declare `agent`, the first argument is no spread and the second argument is an object literal. The last `schema` key of that object gives the schema. The rule reads a schema that the script writes in one of three forms:
 
 - An object literal at the `schema` key, such as `agent(prompt, { schema: { type: 'object', anyOf: [...] } })`.
-- A name at the `schema` key that resolves to a `const` that gives that one name an object literal with no destructuring.
+- A name at the `schema` key that resolves to a `const` of the script's own code that gives that one name an object literal with no destructuring. The value may also be `{ default: <object literal> }.default`, the form that `dwfb build` writes for a default export.
+- A name or a member at the `schema` key that a built script takes from the scope of a module. The built script declares each imported name with a `const` whose value is the scope, and the rule reads a `const` with destructuring only when its value is a scope. The rule follows these source forms:
+  - A named import, such as `import { A }`, and a renamed import, such as `import { A as B }`.
+  - A renamed export, such as `export { A as B }`.
+  - A default import, such as `import a from`.
+  - A member of a namespace import with a plain name, such as `all.A` after `import * as all`.
+  - A name that a second module imports and exports, such as `import { A } from './b.js'; export { A };`.
+  - A call of `agent` inside a module that names a schema the module imports.
 
-A schema literal gets a finding when a key `anyOf`, `oneOf` or `allOf` at its root has an array literal with 1 or more items that are no spread as its value. The rule reads the last key of each name. The finding sits at the first key it reads, and a literal that several calls pass gets one finding.
+  The export is a `const` with an object literal, such as `export const A = { ... }`, or a default export of an object literal, such as `export default { ... }`. The rule reads a scope only in the form that `dwfb build` writes.
+
+A schema literal gets a finding when a key `anyOf`, `oneOf` or `allOf` at its root has an array literal with 1 or more items that are no spread as its value. The rule reads the last key of each name. The finding sits at the first key it reads, and a literal that several calls pass gets one finding. For a schema from a module, that key sits in the scope of the module, and `dwfb build` names the module's file, line and column.
 
 The rule gives no finding where the source does not show that the keyword reaches the API:
 
-- A schema that a function call, a member such as `args.schema`, a `let`, a parameter or an `import` gives.
+- A schema that a function call, a member such as `args.schema`, a `let` or a parameter gives.
+- An export with a value other than an object literal, such as `export const B = A` or `export const A = Object.freeze({ ... })`.
+- A member of a namespace written with brackets or `?.`, such as `all['A']` or `all?.A`.
+- A default import of a text file or a JSON file.
+- A schema that reaches `agent` through another function, such as `callAgent(prompt, { schema: A })`.
 - A `schema` key or a keyword that a later spread or computed key may replace.
 - A keyword whose value is no array literal, since the value may be `undefined` or break the runtime's own check.
 - A literal whose root `type` the source shows is not `'object'`, since `agent()` throws for such a schema before any agent starts. That is a literal with no `type` key, spread or computed key. It is also a literal whose last `type` key has no spread or computed key after it and one of these values: a literal other than the string `'object'`, a template with no placeholder and a text other than `object`, an array, an object, a function or a class.

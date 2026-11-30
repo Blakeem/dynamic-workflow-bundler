@@ -2775,6 +2775,23 @@ describe('dwfb validate', () => {
     assert.deepEqual(runCommand(['validate', 'nested.js'], folder), { status: 0, stdout: `nested.js ${PASSED}\n`, stderr: '' });
   });
 
+  it('prints the schema-api-refused finding of a schema that the entry imports from a module at its place in the module, and simulate refuses the built script', async () => {
+    const folder = await makeTemporaryFolder();
+    await writeFile(join(folder, 'entry.js'), `${META}import { REVIEW_SCHEMA } from './schemas.js';\nreturn await agent('p', { label: 'review', schema: REVIEW_SCHEMA });\n`);
+    await writeFile(join(folder, 'schemas.js'), "export const REVIEW_SCHEMA = { type: 'object', anyOf: [{ required: ['a'] }] };\n");
+    await writeFile(join(folder, 'scenarios.js'), "export default [{ name: 'object', respond: { review: { a: 1 } } }];\n");
+    await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+    const message = 'The script passes agent() a schema that holds anyOf at its root, which the API refuses, so on the runtime the agent of the call fails and agent() returns null. Move the keyword under a property.';
+
+    assert.deepEqual(runCommand(['build', 'entry.js', '--out', 'out.js'], folder), { status: 1, stdout: `schemas.js:1:48 schema-api-refused ${message}\n`, stderr: '' });
+    assert.equal(runCommand(['build', 'entry.js', '--out', 'out.js', '--no-validate'], folder).status, 0);
+    assert.deepEqual(runCommand(['simulate', 'out.js', '--scenarios', 'scenarios.js'], folder), {
+      status: 1,
+      stdout: `out.js:5:41 schema-api-refused ${message}\nFAILED out.js object: refused, 0 calls.\n0 passed, 1 failed.\n`,
+      stderr: '',
+    });
+  });
+
   it('checks several scripts in the order named, and exits 1 when one has a finding', async () => {
     const folder = await writeScripts();
 

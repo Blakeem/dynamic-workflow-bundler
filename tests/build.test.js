@@ -1304,6 +1304,25 @@ describe('build contract check', () => {
     ]);
   });
 
+  it('reports schema-api-refused at the keyword of a schema that the entry imports from a module, writes nothing, and builds with validate: false', async () => {
+    const folder = await makeTemporaryFolder();
+    const entry = join(folder, 'entry.js');
+    const out = join(folder, 'out.js');
+    await writeFile(entry, `${META}import { REVIEW_SCHEMA } from './schemas.js';\nreturn await agent('p', { label: 'review', schema: REVIEW_SCHEMA });\n`);
+    await writeFile(join(folder, 'schemas.js'), "export const REVIEW_SCHEMA = { type: 'object', anyOf: [{ required: ['a'] }] };\n");
+
+    const result = await build({ entry, out });
+    const filesAfterFailure = (await readdir(folder)).sort();
+    const unvalidated = await build({ entry, out, write: false, validate: false });
+
+    assert.deepEqual(filesAfterFailure, ['entry.js', 'schemas.js']);
+    assert.equal(result.status, 'failed');
+    assert.deepEqual(result.findings.map(({ rule, file, line, column }) => ({ rule, file, line, column })), [
+      { rule: 'schema-api-refused', file: await formatBuildPath(folder, 'schemas.js'), line: 1, column: 48 },
+    ]);
+    assert.equal(unvalidated.status, 'built');
+  });
+
   it('builds a script of SCRIPT_BYTE_LIMIT bytes, reports script-too-large on the entry for one byte more, and every other finding beside it', async () => {
     const folder = await makeTemporaryFolder();
     const entry = join(folder, 'entry.js');

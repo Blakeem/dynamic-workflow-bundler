@@ -3,6 +3,7 @@ import { removeStatement, RESERVED_PREFIX } from './analyze-source.js';
 import { BANNER_END, BANNER_START } from './banner.js';
 import { findLineOrigin } from './expand-parts.js';
 import { findUnusedDeclarations } from './find-unused-declarations.js';
+import { formatScopeClosing, formatScopeOpening } from './module-scope.js';
 import { countLineBreaks, findPosition } from './source-position.js';
 
 /** @typedef {import('./analyze-source.js').Edit} Edit */
@@ -77,7 +78,7 @@ const TEMPLATE_ESCAPES = Object.freeze({ '\\': '\\\\', '`': '\\`', '${': '\\${',
  * under Claude Code 2.1.332 ran that form with class fields, runtime globals and shared module state.
  * The scope's object takes the `Symbol.toStringTag` of an ES module namespace. The freeze makes a namespace
  * import frozen, where an ES module namespace is sealed with writable members. A write to a member throws
- * in both.
+ * in both. `src/module-scope.js` holds the text of the scope form, and the contract check reads a scope with it.
  * @param {object} input
  * @param {LoadedSource} input.entry An entry with no finding.
  * @param {JoinedSource[]} input.sources The sources other than the entry, in evaluation order.
@@ -273,9 +274,8 @@ function formatScope(module, sourceNames, unusedDeclarations) {
   const body = applyEdits(module.text, edits);
   const closedBody = body === '' || body.endsWith('\n') ? body : `${body}\n`;
   const exportNames = formatExports(module.analysis.exports.filter((exportRecord) => !unusedNames.has(exportRecord.local)));
-  // The freeze and the tag sit outside the scope, so a module that declares its own Object or Symbol cannot reach them.
-  const opening = `// ${formatCommentText(module.path)}\nconst ${sourceNames.get(module.file)} = Object.freeze(Object.defineProperty((() => {${bindings === '' ? '' : ` ${bindings}`}\n`;
-  const closing = `return { __proto__: null${exportNames === '' ? '' : `, ${exportNames}`} }; })(), Symbol.toStringTag, { value: 'Module' }));\n`;
+  const opening = `// ${formatCommentText(module.path)}\n${formatScopeOpening(sourceNames.get(module.file), bindings)}`;
+  const closing = formatScopeClosing(exportNames);
 
   return [createAddedPiece(opening, module.file), createSourcePiece(closedBody, module, edits), createAddedPiece(closing, module.file)];
 }

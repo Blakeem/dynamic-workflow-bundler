@@ -3,6 +3,7 @@ import { listFreeReferences } from './find-free-names.js';
 import { createFinding } from './finding.js';
 import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { readKeyName, readMetaObject } from './meta-statement.js';
+import { readScope } from './module-scope.js';
 import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from './parse-source.js';
 import { readPositionText } from './source-position.js';
 import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDeclaredNames, listNameChildren, listPatternIdentifiers, listPatternTargets } from './syntax-tree.js';
@@ -295,55 +296,169 @@ function checkBodyNodes(bodyProgram, addFinding) {
 
   visit(bodyProgram, false);
   checkUndefinedNames(freeReferences, { typeofOperands, assignedNodes, deferredNodes, globalThisDefinedRanges }, addFinding);
-  checkAgentSchemas(bodyProgram, (node) => node.type === 'CallExpression' && isGlobalCall(node, 'agent'), addFinding);
+  checkAgentSchemas(bodyProgram, (node) => node.type === 'CallExpression' && isGlobalCall(node, 'agent'), isGlobal, addFinding);
 }
 
 /**
- * Reports each schema of an agent() call that the script writes as an object literal, in the call or in a
- * const that the call names, and that holds anyOf, oneOf or allOf at its root. On Claude Code 2.1.332 the
- * runtime takes such a schema when it breaks no rule of the runtime's own, the API refuses the request of the
- * agent of the call, and agent() returns null.
- * The check reads source text alone, so a schema that only the running script gives gets no finding.
+ * @typedef {object} ModuleReference
+ * A name that a const takes from a name of the top level, which may hold the scope of a module.
+ * @property {string} scopeName The name of the top level.
+ * @property {string | null} key The key of it that the const's pattern reads, or null for the value itself.
+ */
+
+/**
+ * Reports each schema of an agent() call that the script writes as an object literal and that holds anyOf,
+ * oneOf or allOf at its root. The literal sits in the call, in a const that the call names, or in a const of
+ * the scope of a module that the call takes by an imported name or a member of a namespace. On Claude Code
+ * 2.1.332 the runtime takes such a schema when it breaks no rule of the runtime's own, the API refuses the
+ * request of the agent of the call, and agent() returns null.
+ * The check reads source text alone, so a schema that only the running script gives gets no finding. It reads
+ * a scope only in the exact form that a build writes, with the script's global Object and Symbol.
  * @param {SyntaxNode} bodyProgram The program with the body's statements alone.
  * @param {(node: SyntaxNode) => boolean} isAgentCall
+ * @param {(node: SyntaxNode, name: string) => boolean} isGlobal
  * @param {AddFinding} addFinding
  */
-function checkAgentSchemas(bodyProgram, isAgentCall, addFinding) {
+function checkAgentSchemas(bodyProgram, isAgentCall, isGlobal, addFinding) {
   // walkScopes lists no top-level scope, so this set stands for it.
   const topLevelScope = new Set();
   /** @type {Map<Set<string>, Map<string, SyntaxNode>>} Each scope's names that a const gives an object literal, with that literal. */
   const objectConstantsByScope = new Map();
+  /** @type {Map<Set<string>, Map<string, ModuleReference>>} */
+  const moduleReferencesByScope = new Map();
+  const moduleScopes = readModuleScopes(bodyProgram, isGlobal);
+  const moduleNamesByStatement = new Map([...moduleScopes.values()].flatMap((moduleScope) => moduleScope.statements.map((statement) => [statement, moduleScope.name])));
+  /** @type {Map<string, Set<string>>} The scope that walkScopes gives the top level of each module scope's function. */
+  const functionScopesByModule = new Map();
   /** @type {Set<SyntaxNode>} */
   const schemaLiterals = new Set();
-  /** @type {{ name: string, scope: Set<string> }[]} */
+  /** @type {{ name: string, key: string | null, scope: Set<string> }[]} */
   const schemaNameReads = [];
 
   walkScopes(bodyProgram, (node, scopes) => {
     if (node.type === 'VariableDeclaration' && node.kind === 'const') {
       const scope = scopes.at(-1) ?? topLevelScope;
-      const objectConstants = objectConstantsByScope.get(scope) ?? new Map();
-      for (const { id, init } of node.declarations) {
-        if (id.type === 'Identifier' && init?.type === 'ObjectExpression') objectConstants.set(id.name, init);
-      }
-      objectConstantsByScope.set(scope, objectConstants);
+      if (moduleNamesByStatement.has(node)) functionScopesByModule.set(moduleNamesByStatement.get(node), scope);
+      readConstants(node, readScopeMap(objectConstantsByScope, scope), readScopeMap(moduleReferencesByScope, scope), (name) => !scopes.some((each) => each.has(name)));
     }
     // After a spread argument, the source does not show which argument the options are.
     if (!isAgentCall(node) || node.arguments[0]?.type === 'SpreadElement') return;
 
     const schema = readSchemaExpression(node.arguments[1]);
+    const isMemberRead = schema?.type === 'MemberExpression' && !schema.computed && schema.object.type === 'Identifier' && schema.property.type === 'Identifier';
+    const name = schema?.type === 'Identifier' ? schema.name : isMemberRead ? schema.object.name : null;
     if (schema?.type === 'ObjectExpression') schemaLiterals.add(schema);
-    if (schema?.type === 'Identifier') schemaNameReads.push({ name: schema.name, scope: scopes.findLast((scope) => scope.has(schema.name)) ?? topLevelScope });
+    if (name !== null) schemaNameReads.push({ name, key: isMemberRead ? schema.property.name : null, scope: scopes.findLast((scope) => scope.has(name)) ?? topLevelScope });
   });
 
-  for (const { name, scope } of schemaNameReads) {
-    const schemaLiteral = objectConstantsByScope.get(scope)?.get(name);
-    if (schemaLiteral !== undefined) schemaLiterals.add(schemaLiteral);
+  /**
+   * @param {ModuleReference} start A reference with a key.
+   * @returns {SyntaxNode | null} The object literal that the key of the module's scope gives, through each scope it passes.
+   */
+  const findModuleLiteral = (start) => {
+    // A scope's name holds no space, so the text of a pair of scope and key is unique.
+    const seenPairs = new Set();
+    let reference = start;
+    while (reference !== undefined && reference.key !== null) {
+      const pair = `${reference.scopeName} ${reference.key}`;
+      const local = moduleScopes.get(reference.scopeName)?.exports.get(reference.key);
+      const functionScope = functionScopesByModule.get(reference.scopeName);
+      if (local === undefined || functionScope === undefined || seenPairs.has(pair)) return null;
+      seenPairs.add(pair);
+      const schemaLiteral = objectConstantsByScope.get(functionScope)?.get(local);
+      if (schemaLiteral !== undefined) return schemaLiteral;
+      reference = moduleReferencesByScope.get(functionScope)?.get(local);
+    }
+    return null;
+  };
+
+  for (const { name, key, scope } of schemaNameReads) {
+    const objectConstant = key === null ? objectConstantsByScope.get(scope)?.get(name) : undefined;
+    const reference = moduleReferencesByScope.get(scope)?.get(name);
+    // A name read takes a key that the const's pattern reads, and a member read takes the key of the member.
+    const isFollowed = reference !== undefined && (key === null) !== (reference.key === null);
+    const schemaLiteral = objectConstant ?? (isFollowed ? findModuleLiteral({ scopeName: reference.scopeName, key: key ?? reference.key }) : null);
+    if (schemaLiteral !== null) schemaLiterals.add(schemaLiteral);
   }
   for (const schemaLiteral of schemaLiterals) {
     const keywordKey = findApiRefusedRootKey(schemaLiteral);
     if (keywordKey === null) continue;
     addFinding('schema-api-refused', `The script passes agent() a schema that holds ${readKeyName(keywordKey)} at its root, which the API refuses, ${API_REFUSED_CONSEQUENCE}`, keywordKey.start);
   }
+}
+
+/**
+ * A scope that names a declared Object or Symbol may not give the scope's object, so it counts as no scope.
+ * @param {SyntaxNode} bodyProgram
+ * @param {(node: SyntaxNode, name: string) => boolean} isGlobal
+ * @returns {Map<string, import('./module-scope.js').ModuleScope>} Each top-level scope of a module, by its name.
+ */
+function readModuleScopes(bodyProgram, isGlobal) {
+  const moduleScopes = new Map();
+
+  for (const statement of bodyProgram.body) {
+    const moduleScope = readScope(statement);
+    if (moduleScope !== null && moduleScope.globalNames.every((node) => isGlobal(node, node.name))) moduleScopes.set(moduleScope.name, moduleScope);
+  }
+
+  return moduleScopes;
+}
+
+/**
+ * @template T
+ * @param {Map<Set<string>, Map<string, T>>} mapsByScope
+ * @param {Set<string>} scope
+ * @returns {Map<string, T>} The scope's map, which it adds when the scope has none.
+ */
+function readScopeMap(mapsByScope, scope) {
+  if (!mapsByScope.has(scope)) mapsByScope.set(scope, new Map());
+  return mapsByScope.get(scope);
+}
+
+/**
+ * Records each name of a const declaration that gets an object literal, and each name that it takes from a
+ * name of the top level, by the name itself or by a key of an object pattern.
+ * @param {SyntaxNode} declaration A const declaration.
+ * @param {Map<string, SyntaxNode>} objectConstants
+ * @param {Map<string, ModuleReference>} moduleReferences
+ * @param {(name: string) => boolean} isTopLevelName Whether a name read at the declaration resolves at the top level.
+ */
+function readConstants(declaration, objectConstants, moduleReferences, isTopLevelName) {
+  for (const { id, init } of declaration.declarations) {
+    const objectLiteral = id.type === 'Identifier' ? readObjectLiteral(init) : null;
+    if (objectLiteral !== null) objectConstants.set(id.name, objectLiteral);
+    if (init?.type !== 'Identifier' || !isTopLevelName(init.name)) continue;
+    if (id.type === 'Identifier') moduleReferences.set(id.name, { scopeName: init.name, key: null });
+    if (id.type !== 'ObjectPattern') continue;
+    for (const property of id.properties) {
+      const key = readPatternKey(property);
+      if (key !== null) moduleReferences.set(property.value.name, { scopeName: init.name, key });
+    }
+  }
+}
+
+/**
+ * A build writes a default export as `{ default: <expression> }.default`.
+ * @param {SyntaxNode | null | undefined} init
+ * @returns {SyntaxNode | null} An object literal, or the object literal of that form, else null.
+ */
+function readObjectLiteral(init) {
+  if (init?.type === 'ObjectExpression') return init;
+  const isDefaultMember = init?.type === 'MemberExpression' && !init.computed && init.property.type === 'Identifier' && init.property.name === 'default' && init.object.type === 'ObjectExpression';
+  const [property, ...otherProperties] = isDefaultMember ? init.object.properties : [];
+  const isDefaultWrapper = property !== undefined && otherProperties.length === 0 && readPlainKeyName(property) === 'default';
+  return isDefaultWrapper && property.value.type === 'ObjectExpression' ? property.value : null;
+}
+
+/**
+ * @param {SyntaxNode} property A Property or RestElement of an object pattern.
+ * @returns {string | null} The key of a property with a plain key, a string key or `["__proto__"]` and a plain
+ *   name as its value with no default, else null.
+ */
+function readPatternKey(property) {
+  if (property.type !== 'Property' || property.value.type !== 'Identifier') return null;
+  if (property.computed) return property.key.type === 'Literal' && property.key.value === '__proto__' ? '__proto__' : null;
+  return readKeyName(property.key);
 }
 
 /**

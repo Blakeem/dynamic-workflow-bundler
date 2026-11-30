@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'dynamic-workflow-bundler';
 import { checkContract, SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
@@ -11,6 +13,12 @@ const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const META = "export const meta = { name: 'p', description: 'd' }\n";
 const TREE_DEPTH = 20000;
 const PARSER_DEPTH = 1200;
+const REFUSED_SCHEMA = "{ type: 'object', anyOf: [{ required: ['a'] }] }";
+
+const temporaryFolders = [];
+after(async () => {
+  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
+});
 
 // Rules that the case table cannot hold apart, each with one script that breaks it and one that passes it.
 const RULE_CASES = [
@@ -364,4 +372,118 @@ describe('checkContract on the schema of an agent() call', () => {
 
     for (const body of bodies) assert.deepEqual(listBodyFindings(body), [], body);
   });
+
+  it('reports a schema that a built script takes from the scope of a module, at the keyword in that scope', async () => {
+    const schemas = { 'schemas.js': `export const label = 'review';\nexport const S = ${REFUSED_SCHEMA};\n` };
+    const forms = [
+      { ...schemas, 'entry.js': "import { S, label } from './schemas.js';\nawait agent('p', { label, schema: S });\n" },
+      { ...schemas, 'entry.js': "import { S as R } from './schemas.js';\nawait agent('p', { schema: R });\n" },
+      { 'schemas.js': `const T = ${REFUSED_SCHEMA};\nexport { T as S };\n`, 'entry.js': "import { S } from './schemas.js';\nawait agent('p', { schema: S });\n" },
+      { 'schema.js': `export default ${REFUSED_SCHEMA}\n`, 'entry.js': "import schema from './schema.js';\nawait agent('p', { schema });\n" },
+      { 'schema.js': `export default (${REFUSED_SCHEMA});\n`, 'entry.js': "import schema from './schema.js';\nawait agent('p', { schema });\n" },
+      { 'schema.js': `export const label = 'review';\nexport default ${REFUSED_SCHEMA}\n`, 'entry.js': "import schema, { label } from './schema.js';\nawait agent('p', { label, schema });\n" },
+      { ...schemas, 'entry.js': "import * as all from './schemas.js';\nawait agent('p', { schema: all.S });\n" },
+      { 'b.js': `export const S = ${REFUSED_SCHEMA};\n`, 'a.js': "import { S } from './b.js';\nexport { S };\n", 'entry.js': "import { S } from './a.js';\nawait agent('p', { schema: S });\n" },
+      { ...schemas, 'roles/critic.js': "import { S } from '../schemas.js';\nexport const review = (prompt) => agent(prompt, { schema: S });\n", 'entry.js': "import { review } from './roles/critic.js';\nawait review('p');\n" },
+      { ...schemas, 'role.js': "import * as all from './schemas.js';\nexport const review = (prompt) => agent(prompt, { schema: all.S });\n", 'entry.js': "import { review } from './role.js';\nawait review('p');\n" },
+      { ...schemas, 'role.js': "import { S } from './schemas.js';\nexport const review = (prompt) => agent(prompt, { schema: S });\n", 'entry.js': "import { S } from './schemas.js';\nimport { review } from './role.js';\nawait agent('p', { schema: S });\nawait review('q');\n" },
+    ];
+
+    for (const files of forms) {
+      const script = await buildScript(files);
+      assert.deepEqual(listFindings(script), [`schema-api-refused ${locate(script, 'anyOf')}`], script);
+    }
+  });
+
+  it('reports no schema of a module that the source does not give as an object literal, or that no call reads', async () => {
+    const forms = [
+      { 'schemas.js': `export const S = Object.freeze(${REFUSED_SCHEMA});\n`, 'entry.js': "import { S } from './schemas.js';\nawait agent('p', { schema: S });\n" },
+      { 'schemas.js': `export const makeSchema = () => (${REFUSED_SCHEMA});\n`, 'entry.js': "import { makeSchema } from './schemas.js';\nawait agent('p', { schema: makeSchema() });\n" },
+      { 'schemas.js': `const S = ${REFUSED_SCHEMA};\nexport const T = S;\n`, 'entry.js': "import { T } from './schemas.js';\nawait agent('p', { schema: T });\n" },
+      { 'schema.js': `const S = ${REFUSED_SCHEMA};\nexport default S;\n`, 'entry.js': "import schema from './schema.js';\nawait agent('p', { schema });\n" },
+      { 'schemas.js': `export const S = ${REFUSED_SCHEMA};\n`, 'entry.js': "import * as all from './schemas.js';\nawait agent('p', { schema: all['S'] });\nawait agent('q', { schema: all?.S });\nconst again = all;\nawait agent('r', { schema: again.S });\n" },
+      { 'schemas.js': `const S = ${REFUSED_SCHEMA};\nexport const group = { S };\n`, 'entry.js': "import * as all from './schemas.js';\nawait agent('p', { schema: all.group.S });\n" },
+      { 'schemas.js': `export const S = ${REFUSED_SCHEMA};\nexport const T = { type: 'object' };\n`, 'entry.js': "import { T } from './schemas.js';\nawait agent('p', { schema: T });\n" },
+      { 'schema.json': '{ "type": "object", "anyOf": [{ "required": ["a"] }] }\n', 'entry.js': "import schema from './schema.json';\nawait agent('p', { schema });\n" },
+      { 'schema.md': `${REFUSED_SCHEMA}\n`, 'entry.js': "import schema from './schema.md';\nawait agent('p', { schema });\n" },
+      { 'schemas.js': `export const S = ${REFUSED_SCHEMA};\n`, 'entry.js': "import { S } from './schemas.js';\nconst callAgent = (prompt, opts) => agent(prompt, opts);\nawait callAgent('p', { schema: S });\n" },
+    ];
+
+    for (const files of forms) {
+      const script = await buildScript(files);
+      assert.deepEqual(listFindings(script), [], script);
+    }
+  });
+
+  it('reads a hand-written scope only in the exact form a build writes, with the script\'s global Object and Symbol', () => {
+    const scope = (name, body, exports, tag = "{ value: 'Module' }") => `const ${name} = Object.freeze(Object.defineProperty((() => {\n${body}\nreturn { __proto__: null${exports === '' ? '' : `, ${exports}`} }; })(), Symbol.toStringTag, ${tag}));\n`;
+    const call = "return await agent('p', { schema: S });\n";
+    const exact = scope('M', `const S = ${REFUSED_SCHEMA};`, 'S');
+    const found = [
+      `${exact}const { S } = M;\n${call}`,
+      `${scope('M', `const P = ${REFUSED_SCHEMA};`, '["__proto__"]: P')}const { ["__proto__"]: S } = M;\n${call}`,
+      `${exact}const { S, ...rest } = M;\n${call}`,
+      `${exact}{ const { S } = M; return await agent('p', { schema: S }); }\n`,
+      `${exact}${scope('R', "const all = M;\nconst run = () => agent('p', { schema: all.S });", 'run')}const { run } = R;\nreturn await run();\n`,
+      `${scope('M', `const D = { default: ${REFUSED_SCHEMA} }.default;`, 'default: D')}const { default: S } = M;\n${call}`,
+      `const S = { default: ${REFUSED_SCHEMA} }.default;\n${call}`,
+    ];
+    const none = [
+      `${scope('M', `const S = ${REFUSED_SCHEMA};`, 'S', "{ value: 'Other' }")}const { S } = M;\n${call}`,
+      `${exact.replace('(() => {', '(async () => {')}const { S } = M;\n${call}`,
+      `${exact.replace('(() => {', '(function () {')}const { S } = M;\n${call}`,
+      `${scope('M', `const S = ${REFUSED_SCHEMA};\nif (args.early) return { S: {} };`, 'S')}const { S } = M;\n${call}`,
+      `${exact.replace('__proto__: null, ', '')}const { S } = M;\n${call}`,
+      `${scope('M', `const S = ${REFUSED_SCHEMA};`, 'S, ...args.more')}const { S } = M;\n${call}`,
+      `${scope('M', '', `S: ${REFUSED_SCHEMA}`)}const { S } = M;\n${call}`,
+      `const Object = { freeze: (value) => value, defineProperty: (value) => value };\n${exact}const { S } = M;\n${call}`,
+      `const Symbol = { toStringTag: 'x' };\n${exact}const { S } = M;\n${call}`,
+      `${exact}const { S = {} } = M;\n${call}`,
+      `${exact}const { S: { a: S } } = M;\n${call}`,
+      `${exact}const run = (M) => { const { S } = M; return agent('p', { schema: S }); };\nreturn await run(args.other);\n`,
+      `${exact}const run = () => { var M = args.other; const { S } = M; return agent('p', { schema: S }); };\nreturn await run();\n`,
+      `${exact}let { S } = M;\n${call}`,
+      `${exact}const { T: S } = M;\n${call}`,
+      `${exact}const { [args.key]: S } = M;\n${call}`,
+      `${exact}const { S } = M.S;\n${call}`,
+      `${scope('A', 'const { S } = B;', 'S')}${scope('B', 'const { S } = A;', 'S')}const { S } = A;\n${call}`,
+      `${scope('M', `let S = ${REFUSED_SCHEMA};`, 'S')}const { S } = M;\n${call}`,
+      `${scope('M', `const T = ${REFUSED_SCHEMA};\nconst S = T;`, 'S')}const { S } = M;\n${call}`,
+      `${scope('M', `const T = ${REFUSED_SCHEMA};\nconst S = M;`, 'S')}const { S: N } = M;\nreturn await agent('p', { schema: N.T });\n`,
+      `const make = () => {\n${exact}return M;\n};\nconst { S } = make();\n${call}`,
+      `${scope('M', `const agent = async () => null;\nconst S = ${REFUSED_SCHEMA};\nconst run = () => agent('p', { schema: S });`, 'run')}const { run } = M;\nreturn await run();\n`,
+      `${scope('M', `const D = { default: ${REFUSED_SCHEMA}, other: 1 }.default;`, 'default: D')}const { default: S } = M;\n${call}`,
+      `${exact.replace('const M =', 'const N = 1, M =')}const { S } = M;\n${call}`,
+      `const note = '__dwfb_x = Object.freeze(Object.defineProperty((() => {';\nconst S = args.schema;\n${call}`,
+      `${scope('M', "const S = { type: 'object', anyOf: undefined };", 'S')}const { S } = M;\n${call}`,
+      `${scope('M', "const S = { type: 'object', anyOf: [] };", 'S')}const { S } = M;\n${call}`,
+      `${scope('M', "const S = { type: 'array', anyOf: [{ required: ['a'] }] };", 'S')}const { S } = M;\n${call}`,
+      `${exact}const all = M;\nreturn await agent('p', { schema: all['S'] });\n`,
+      `${exact}const all = M;\nreturn await agent('p', { schema: all?.S });\n`,
+      `${scope('M', `const S = ${REFUSED_SCHEMA};\nconst group = { S };`, 'group')}const all = M;\nreturn await agent('p', { schema: all.group.S });\n`,
+      `${exact}const all = M;\nconst again = all;\nreturn await agent('p', { schema: again.S });\n`,
+    ];
+
+    for (const body of found) assert.deepEqual(listBodyFindings(body), [placeSchemaFinding(body, 'anyOf')], body);
+    for (const body of none) assert.deepEqual(listBodyFindings(body).filter((finding) => finding.startsWith('schema-api-refused')), [], body);
+  });
 });
+
+/**
+ * Builds the sources, written into a new folder, with no contract check.
+ * @param {Record<string, string>} files Each source's text after the entry's meta statement, by its path in
+ *   the folder. `entry.js` gets the meta statement.
+ * @returns {Promise<string>} The built script.
+ */
+async function buildScript(files) {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-contract-')));
+  temporaryFolders.push(folder);
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(folder, path)), { recursive: true });
+    await writeFile(join(folder, path), path === 'entry.js' ? `${META}${text}` : text);
+  }
+  const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), write: false, validate: false });
+
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  return result.script;
+}

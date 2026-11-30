@@ -42,6 +42,12 @@ Status is one of `planned`, `building` or `done`.
 
 Every item above is done, and the package is published.
 
+## After version 0.1.0
+
+| Version | Item | Command | Scope | Status |
+|---|---|---|---|---|
+| 0.1.1 | Schema rule for modules | `dwfb validate`, `dwfb build` | Report a schema that an `agent()` call takes from a module, at the keyword in that module. | building |
+
 ## Possible later features
 
 - **Run replay:** load the journal of a real run and repeat it in the simulator.
