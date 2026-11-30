@@ -21,6 +21,8 @@ const formatMain = (imports, expression) => `${imports}\nexport default ${expres
 const LOG_MODULE = 'export const log = [];\n';
 /** A main.js that gives the `used` export of a.js and what the modules logged. */
 const USED_AND_LOG_MAIN = formatMain("import { log } from './log.js';\nimport { used } from './a.js';", '[used, log]');
+/** Text constants that double a 16-character string 26 times, past V8's maximum string length, so evaluation throws a RangeError. */
+const DOUBLING_CHAIN = `const s0 = 'xxxxxxxxxxxxxxxx';\n${Array.from({ length: 26 }, (_, index) => `const s${index + 1} = s${index} + s${index};\n`).join('')}`;
 
 /** @type {ParityCase[]} */
 export const PARITY_CASES = [
@@ -119,4 +121,16 @@ export const PARITY_CASES = [
     },
   },
   { name: 'unused: namespace import beside a named import', expected: 'equal', files: { 'a.js': 'export const a = 1;\nexport function b() {}\nexport default 3;\nconst local = 4;\nexport { local as listed };\n', 'main.js': formatMain("import { a } from './a.js';\nimport * as ns from './a.js';", '[a, Object.keys(ns)]') } },
+  {
+    name: 'unused: unary minus on a regular expression whose toString a module replaced',
+    expected: 'equal',
+    files: {
+      'log.js': LOG_MODULE,
+      'patch.js': "import { log } from './log.js';\nexport const original = RegExp.prototype.toString;\nRegExp.prototype.toString = function () { log.push('toString'); return '1'; };\n",
+      'a.js': "import './patch.js';\nexport const used = 1;\nexport const negated = -/x/;\n",
+      // The restore keeps the patch from reaching the cases after this one.
+      'main.js': formatMain("import { log } from './log.js';\nimport { used } from './a.js';\nimport { original } from './patch.js';\nRegExp.prototype.toString = original;", '[used, log]'),
+    },
+  },
+  { name: 'unused: text constants that pass the maximum string length', expected: 'equal', files: { 'a.js': `export const used = 1;\n${DOUBLING_CHAIN}`, 'main.js': formatMain("import { used } from './a.js';", 'used') } },
 ];

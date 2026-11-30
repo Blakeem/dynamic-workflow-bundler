@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { removeStatement, RESERVED_PREFIX } from './analyze-source.js';
+import { removeDeclaration, RESERVED_PREFIX } from './analyze-source.js';
 import { BANNER_END, BANNER_START } from './banner.js';
 import { findLineOrigin } from './expand-parts.js';
 import { findUnusedDeclarations } from './find-unused-declarations.js';
@@ -288,7 +288,7 @@ function formatScope(module, sourceNames, unusedDeclarations) {
  * @returns {Edit[]} In source order, with no overlap.
  */
 function listScopeEdits(module, unusedDeclarations) {
-  const removals = unusedDeclarations.map((declaration) => removeStatement(declaration.start, declaration.end, module.text));
+  const removals = unusedDeclarations.map((declaration) => removeDeclaration(declaration.start, declaration.end, module.text));
   // A zero-width edit at a removal's start closes the default export before it, so it stays, and the stable sort keeps it ahead of the removal.
   const isInsideRemoval = (edit) => unusedDeclarations.some((declaration) => declaration.start < edit.end && declaration.start <= edit.start && edit.end <= declaration.end);
   const keptEdits = module.analysis.edits.filter((edit) => !isInsideRemoval(edit));

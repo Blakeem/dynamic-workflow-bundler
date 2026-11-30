@@ -175,13 +175,13 @@ describe('joinModules unused declarations', () => {
     const firstLine = lines.indexOf('// a.js') + 3;
     const bodyLines = moduleLines.map((_, index) => firstLine + index);
 
-    assert.deepEqual(bodyLines.map((line) => lines[line - 1]), ['function used() { return 1; }', ';', '', '', '', 'const after = { a: 1 }; // kept', ';']);
+    assert.deepEqual(bodyLines.map((line) => lines[line - 1]), ['function used() { return 1; }', '', '', '', ';', 'const after = { a: 1 }; // kept', ';']);
     assert.match(lines[firstLine + moduleLines.length - 1], /^return \{ __proto__: null, after, used \}; /);
     assert.deepEqual(bodyLines.map((line) => formatOrigin(lineOrigins[line - 1])), moduleLines.map((_, index) => `a.js:${index + 1}`));
     assert.deepEqual(bodyLines.map((line) => {
       const { line: sourceLine, column } = findSourcePosition(line, 1);
       return `${sourceLine}:${column}`;
-    }), ['1:8', '2:1', '3:1', '4:1', '5:2', '6:8', '7:25']);
+    }), ['1:8', '2:1', '3:1', '4:1', '5:1', '6:8', '7:25']);
     assert.equal(findSourcePosition(bodyLines[5], 14).column, 21);
   });
 });

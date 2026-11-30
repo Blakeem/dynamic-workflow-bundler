@@ -66,7 +66,7 @@ describe('listTopLevelStatements', () => {
       "'text'", '1', '1n', 'true', 'null', '/a/g', '`a${1}${"b" + 2}`', '"a" + 1',
       'function () { return missing(); }', '(x = missing()) => missing()',
       '{ a: 1, b: [2, {}], get c() { return missing; }, set c(v) {}, m() {} }', '[1, , 2]',
-      '-1', '+1', '!0', '-1n', 'imported', 'declaredFunction', 'above', '`${textAbove}`',
+      '-1', '+1', '!0', '-1n', '!/a/', 'imported', 'declaredFunction', 'above', '`${textAbove}`',
     ];
 
     for (const initializer of effectFree) {
@@ -82,7 +82,7 @@ describe('listTopLevelStatements', () => {
       'const value = log("x");', 'const value = agent("p", { label: "r" });', 'const value = args;', 'const value = budget;',
       'const value = new Map();', 'const value = other.member;', 'const value = class {};', 'const value = tag`a`;',
       'const value = `${call()}`;', 'const value = `${imported}`;', 'const value = imported + "";', 'const value = `${above}`;',
-      'const value = { ...above };', 'const value = { [key]: 1 };', 'const value = [...above];', 'const value = +1n;',
+      'const value = { ...above };', 'const value = { [key]: 1 };', 'const value = [...above];', 'const value = +1n;', 'const value = -/a/;', 'const value = +/a/;',
       'const value = -above;', 'const value = typeof above;', 'const value = 1, other = call();', 'const { value } = above;',
       'const value = later;', 'let value = 1;', 'var value = 1;', 'class Value {}', 'export class Value { static { log("s"); } }',
       'export default class {}', 'export default call();', 'call();', 'if (above) call();',
@@ -92,6 +92,17 @@ describe('listTopLevelStatements', () => {
       const text = `import { imported } from './m.js';\nconst above = {};\n${statement}\nconst later = 1;\n`;
       assert.deepEqual(listStatements(text)[1].names, [], statement);
     }
+  });
+
+  it('takes a text expression as effect-free only while its length is at most 2 ** 24 characters', () => {
+    const lines = ["const s0 = 'xxxxxxxxxxxxxxxx';"];
+    for (let index = 1; index <= 21; index += 1) lines.push(`const s${index} = s${index - 1} + s${index - 1};`);
+    lines.push('const atBound = `${s19}${s19}`;', 'const pastBound = `${s20}${s20}`;', 'const fromPastBound = s21 + 1;');
+    const statements = listStatements(`${lines.join('\n')}\n`);
+
+    assert.deepEqual(statements[20].names, ['s20']);
+    assert.deepEqual(statements[21].names, []);
+    assert.deepEqual(statements.slice(22).map((statement) => statement.names), [['atBound'], [], []]);
   });
 
   it('lists the candidate names each statement reads, past name positions, shadowing names and its own names', () => {

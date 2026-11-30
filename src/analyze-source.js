@@ -475,10 +475,10 @@ function findDefaultKeywordEnd(statement, text) {
 }
 
 /**
- * Removes a statement, such as an import, an export list or an unused declaration, and leaves a `;` where it
- * stood, since the removed statement separated its neighbours, which automatic semicolon insertion would
- * otherwise join. Acorn's range can end at a `;` on a later line, so the statement's own `;` stays in place.
- * @param {number} start The statement's start, or the start of a comment above it that leaves with it.
+ * Removes a statement, such as an import or an export list, and leaves a `;` where it stood, since the removed
+ * statement separated its neighbours, which automatic semicolon insertion would otherwise join. Acorn's range
+ * can end at a `;` on a later line, so the statement's own `;` stays in place.
+ * @param {number} start The statement's start.
  * @param {number} end The offset just after the statement.
  * @param {string} text
  * @returns {Edit}
@@ -486,6 +486,20 @@ function findDefaultKeywordEnd(statement, text) {
 export function removeStatement(start, end, text) {
   const hasSemicolon = text[end - 1] === ';';
   return hasSemicolon ? removeText(start, end - 1, text) : removeText(start, end, text, ';');
+}
+
+/**
+ * Removes an unused declaration as removeStatement does, but the `;` stays on the statement's last line, so a
+ * comment after the statement keeps code before it.
+ * @param {number} start The statement's start, or the start of a comment above it that leaves with it.
+ * @param {number} end The offset just after the statement.
+ * @param {string} text
+ * @returns {Edit}
+ */
+export function removeDeclaration(start, end, text) {
+  if (text[end - 1] === ';') return removeStatement(start, end, text);
+  const edit = removeText(start, end, text);
+  return { ...edit, text: `${edit.text};` };
 }
 
 /**

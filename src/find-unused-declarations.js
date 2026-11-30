@@ -19,16 +19,21 @@ import { walkScopes } from './walk-scopes.js';
  * @typedef {object} DeclarationContext
  * @property {Set<string>} importedNames The names that the module's imports bind.
  * @property {Set<string>} functionNames The names of the module's top-level function declarations.
- * @property {Map<string, boolean>} constantsAbove Each name a top-level `const` above the statement declares,
- *   with whether its initializer is a text expression.
+ * @property {Map<string, number | null>} constantsAbove Each name a top-level `const` above the statement
+ *   declares, with the bound readTextLength gives for its initializer, which is null for a name of a pattern.
  */
 
 const EFFECT_FREE_UNARY_OPERATORS = new Set(['-', '+', '!']);
+/** Is above the 2,097,152-byte source cap and far below V8's maximum string length, 2**29 - 24 on Node.js 24.22.1. */
+const MAX_TEXT_LENGTH = 2 ** 24;
+/** Is the longest Number-to-string form, such as -0.0000012345678901234567. */
+const MAX_NUMBER_TEXT_LENGTH = 25;
 
 /**
  * Lists each top-level statement of a module apart from an import and an export list, which name no
- * declaration. A statement can be an unused declaration when it is a function declaration or a `const` whose
- * every declarator has a plain name and an initializer with no effect.
+ * declaration. A statement can be an unused declaration when it is a named function declaration, a `const`
+ * whose every declarator has a plain name and an effect-free initializer, or the default export of an
+ * effect-free expression, which takes `defaultLocal` as its name.
  * @param {SyntaxNode} program
  * @param {string} text
  * @param {import('acorn').Comment[]} comments In source order.
@@ -139,14 +144,14 @@ function readCandidateNames(statement, defaultLocal, context) {
 
 /**
  * @param {SyntaxNode} declaration
- * @param {Map<string, boolean>} constantsAbove Takes each name a `const` declaration declares.
+ * @param {Map<string, number | null>} constantsAbove Takes each name a `const` declaration declares.
  */
 function addConstants(declaration, constantsAbove) {
   if (declaration.type !== 'VariableDeclaration' || declaration.kind !== 'const') return;
-  const textNames = declaration.declarations.map((declarator) => declarator.id.type === 'Identifier' && isTextExpression(declarator.init, constantsAbove));
+  const textLengths = declaration.declarations.map((declarator) => (declarator.id.type === 'Identifier' ? readTextLength(declarator.init, constantsAbove) : null));
 
   declaration.declarations.forEach((declarator, index) => {
-    for (const identifier of listPatternIdentifiers(declarator.id)) constantsAbove.set(identifier.name, textNames[index]);
+    for (const identifier of listPatternIdentifiers(declarator.id)) constantsAbove.set(identifier.name, textLengths[index]);
   });
 }
 
@@ -165,14 +170,17 @@ function isEffectFree(node, context) {
       return true;
     case 'TemplateLiteral':
     case 'BinaryExpression':
-      return isTextExpression(node, context.constantsAbove);
+      return readTextLength(node, context.constantsAbove) !== null;
     case 'ObjectExpression':
       return node.properties.every((property) => property.type === 'Property' && !property.computed && isEffectFree(property.value, context));
     case 'ArrayExpression':
       return node.elements.every((element) => element === null || (element.type !== 'SpreadElement' && isEffectFree(element, context)));
-    case 'UnaryExpression':
-      // A unary + on a bigint throws a TypeError.
-      return EFFECT_FREE_UNARY_OPERATORS.has(node.operator) && node.argument.type === 'Literal' && !(node.operator === '+' && typeof node.argument.bigint === 'string');
+    case 'UnaryExpression': {
+      const isOnLiteral = EFFECT_FREE_UNARY_OPERATORS.has(node.operator) && node.argument.type === 'Literal';
+      // A unary - or + on a regular expression runs its toString, which a module can replace, and + on a bigint throws a TypeError.
+      const isConversionFree = node.operator === '!' || (node.argument.regex === undefined && !(node.operator === '+' && typeof node.argument.bigint === 'string'));
+      return isOnLiteral && isConversionFree;
+    }
     case 'Identifier':
       // Reading a name that the module does not declare throws when no global has it.
       return context.constantsAbove.has(node.name) || context.functionNames.has(node.name) || context.importedNames.has(node.name);
@@ -182,24 +190,41 @@ function isEffectFree(node, context) {
 }
 
 /**
- * A text expression gives a string or a number with no conversion that could run code. A name bound by an
- * import is no text expression, since the build does not follow it into the other module.
+ * A text expression gives a string or a number with no conversion that could run code, and with a length
+ * bound that keeps it below V8's maximum string length. A name bound by an import is no text expression, since
+ * the build does not follow it into the other module.
  * @param {SyntaxNode} node
- * @param {Map<string, boolean>} constantsAbove As DeclarationContext gives it.
- * @returns {boolean}
+ * @param {Map<string, number | null>} constantsAbove As DeclarationContext gives it.
+ * @returns {number | null} An upper bound on the length of the text the expression gives, with
+ *   MAX_NUMBER_TEXT_LENGTH for each number, or null when it is no text expression or the bound exceeds
+ *   MAX_TEXT_LENGTH.
  */
-function isTextExpression(node, constantsAbove) {
+function readTextLength(node, constantsAbove) {
+  const partLengths = listPartLengths(node, constantsAbove);
+  const length = partLengths.includes(null) ? null : partLengths.reduce((sum, partLength) => sum + partLength, 0);
+
+  return length !== null && length <= MAX_TEXT_LENGTH ? length : null;
+}
+
+/**
+ * @param {SyntaxNode} node
+ * @param {Map<string, number | null>} constantsAbove
+ * @returns {(number | null)[]} The length bound of each part of a text expression, with a null for a part
+ *   that is no text expression.
+ */
+function listPartLengths(node, constantsAbove) {
   switch (node.type) {
     case 'Literal':
-      return typeof node.value === 'string' || typeof node.value === 'number';
+      if (typeof node.value === 'string') return [node.value.length];
+      return [typeof node.value === 'number' ? MAX_NUMBER_TEXT_LENGTH : null];
     case 'TemplateLiteral':
-      return node.expressions.every((expression) => isTextExpression(expression, constantsAbove));
+      return [...node.quasis.map((quasi) => quasi.value.cooked.length), ...node.expressions.map((expression) => readTextLength(expression, constantsAbove))];
     case 'BinaryExpression':
-      return node.operator === '+' && isTextExpression(node.left, constantsAbove) && isTextExpression(node.right, constantsAbove);
+      return node.operator === '+' ? [readTextLength(node.left, constantsAbove), readTextLength(node.right, constantsAbove)] : [null];
     case 'Identifier':
-      return constantsAbove.get(node.name) === true;
+      return [constantsAbove.get(node.name) ?? null];
     default:
-      return false;
+      return [null];
   }
 }
 

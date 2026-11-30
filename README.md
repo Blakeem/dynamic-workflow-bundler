@@ -90,9 +90,11 @@ An initializer is effect-free when it is one of these:
 - a function or an arrow function
 - an object literal with no spread or computed key whose values are effect-free
 - an array literal with no spread whose elements are effect-free
-- a unary `-`, `+` or `!` on a literal, apart from `+` on a bigint
+- a unary `!` on a literal, or a unary `-` or `+` on a literal other than a regular expression, apart from `+` on a bigint
 - the name of a `const` above it, of a function declaration or of an import of the module
 - a text expression, which is a string or number literal, a template literal with no tag whose expressions are text expressions, a `+` of two text expressions, or the name of a `const` above it whose initializer is a text expression
+
+A text expression counts only while its length is at most 16,777,216 characters, with 25 characters counted for each number.
 
 A call, `new`, a member read, a class and a name that the module does not declare, such as `args`, are not effect-free. So a statement whose evaluation logs, starts an agent, sets a phase or may throw stays in the built script. A class, a `let`, a `var` and a `const` with a pattern also stay.
 
