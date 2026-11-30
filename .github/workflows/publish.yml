@@ -1,0 +1,54 @@
+name: Publish to npm
+
+on:
+  release:
+    types: [published]
+  # Re-runs a release whose publish failed. A re-run of the release event uses the tagged
+  # workflow file, while a dispatch uses the workflow file from the chosen ref.
+  workflow_dispatch:
+
+# npm trusted publishing exchanges this OIDC token for a one-time publish credential, so the
+# job needs no npm token or OTP.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+
+      # Trusted publishing needs npm 11.5.1 or later, which older Node 24 releases do not ship.
+      - name: Update npm
+        run: npm install -g npm@11
+
+      - name: Install dependencies
+        run: npm ci
+
+      # npm publishes the version of package.json, so a release whose tag names another
+      # version would publish under the wrong number.
+      - name: Check that the release tag matches the package version
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          PACKAGE_VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$RELEASE_TAG" != "$PACKAGE_VERSION" ]; then
+            echo "The release tag $RELEASE_TAG differs from the package version $PACKAGE_VERSION." >&2
+            exit 1
+          fi
+
+      - name: Run tests
+        run: npm test
+
+      - name: Publish to npm
+        run: npm publish
