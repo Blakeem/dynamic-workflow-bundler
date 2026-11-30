@@ -890,21 +890,21 @@ describe('build output and usage errors', () => {
   });
 });
 
-describe('build of unused declarations', () => {
-  /**
-   * @param {Record<string, string>} files The files by name, with an `entry.js` whose meta statement the build adds.
-   * @returns {Promise<{ folder: string, result: import('../src/build.js').BuildResult }>}
-   */
-  async function buildFiles(files) {
-    const folder = await makeTemporaryFolder();
-    for (const [name, text] of Object.entries(files)) {
-      await writeFile(join(folder, name), name === 'entry.js' ? `export const meta = { name: 'p', description: 'd' };\n${text}` : text);
-    }
-    const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), banner: false, write: false });
-    assert.deepEqual(result.findings, []);
-    return { folder, result };
+/**
+ * @param {Record<string, string>} files The files by name, with an `entry.js` whose meta statement the build adds.
+ * @returns {Promise<{ folder: string, result: import('../src/build.js').BuildResult }>}
+ */
+async function buildFiles(files) {
+  const folder = await makeTemporaryFolder();
+  for (const [name, text] of Object.entries(files)) {
+    await writeFile(join(folder, name), name === 'entry.js' ? `export const meta = { name: 'p', description: 'd' };\n${text}` : text);
   }
+  const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), banner: false, write: false });
+  assert.deepEqual(result.findings, []);
+  return { folder, result };
+}
 
+describe('build of unused declarations', () => {
   it('leaves out each unused declaration and its key in every module, also one that only another module imports, and keeps each line', async () => {
     const { result } = await buildFiles({
       'entry.js': "import { useX } from './m2.js';\nreturn useX();\n",
@@ -1040,6 +1040,49 @@ describe('build of unused declarations', () => {
 
     assert.deepEqual(coverage.findings.map((finding) => finding.rule), ['unreached-misplaced', 'throw-site-unreached']);
   });
+});
+
+describe('build of removed imports and export lists', () => {
+  const cases = [
+    {
+      place: 'an import of the entry',
+      files: {
+        'entry.js': "import {\n  check\n} from './a.js' // @unreached two is never passed\nif (args.n === 2) throw new Error('two');\ncheck();\nreturn 1;\n",
+        'a.js': 'export function check() { return 1; }\n',
+      },
+    },
+    {
+      place: 'an import of a module',
+      files: {
+        'entry.js': "import { check } from './a.js';\ncheck(args.n);\nreturn 1;\n",
+        'a.js': "import {\n  x\n} from './b.js' // @unreached two is never passed\nexport function check(n) { if (n === 2) throw new Error('two' + x); }\n",
+        'b.js': "export const x = 'x';\n",
+      },
+    },
+    {
+      place: 'an export list of a module',
+      files: {
+        'entry.js': "import { check } from './a.js';\ncheck(args.n);\nreturn 1;\n",
+        'a.js': "export {\n  check\n} // @unreached two is never passed\nfunction check(n) { if (n === 2) throw new Error('two'); }\n",
+      },
+    },
+  ];
+
+  for (const { place, files } of cases) {
+    it(`keeps code before a comment after ${place} on several lines with no ;, so cover still reports a directive there as misplaced`, async () => {
+      const { folder, result } = await buildFiles(files);
+      const script = join(folder, 'out.js');
+      const scenarios = join(folder, 'scenarios.js');
+
+      assert.ok(result.script.split('\n').includes('; // @unreached two is never passed'));
+      await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+      await writeFile(script, result.script);
+      await writeFile(scenarios, "export default [{ name: 'one', args: { n: 1 } }];\n");
+      const coverage = await cover({ script, scenarios });
+
+      assert.deepEqual(coverage.findings.map((finding) => finding.rule), ['unreached-misplaced', 'throw-site-unreached']);
+    });
+  }
 });
 
 describe('build check', () => {
