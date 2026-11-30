@@ -1,6 +1,6 @@
 {
   "name": "dynamic-workflow-bundler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Build, validate and simulate dynamic workflow scripts for Claude Code from several source files.",
   "keywords": [
     "dynamic-workflows",

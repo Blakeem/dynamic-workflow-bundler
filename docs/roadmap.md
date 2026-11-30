@@ -46,7 +46,7 @@ Every item above is done, and the package is published.
 
 | Version | Item | Command | Scope | Status |
 |---|---|---|---|---|
-| 0.1.1 | Schema rule for modules | `dwfb validate`, `dwfb build` | Report a schema that an `agent()` call takes from a module, at the keyword in that module. | building |
+| 0.1.1 | Schema rule for modules | `dwfb validate`, `dwfb build` | Report a schema that an `agent()` call takes from a module, at the keyword in that module. | done |
 
 ## Possible later features
 
