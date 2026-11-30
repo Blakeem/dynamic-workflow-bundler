@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findRealPath, formatRealDisplayPath, formatSpelledDisplayPath } from './real-path.js';
+import { formatForwardSlashes } from './display-path.js';
+import { findRealPath, formatSpelledDisplayPath } from './real-path.js';
 
 // Command output holds no absolute path. Node's load errors quote a module path, end the importing file's path
 // after "imported from" at a semicolon or the line's end, and leave other paths bare, which end at a space.
@@ -59,7 +61,8 @@ export async function formatErrorCause(error) {
 async function formatPathToken(token) {
   const [, pathText, punctuation] = /** @type {RegExpExecArray} */ (TRAILING_PUNCTUATION_PATTERN.exec(token));
   let file = pathText;
-  let displayPath = '';
+  let realFile = '';
+  let realRelativePath = '';
 
   if (pathText.startsWith('file:')) {
     try {
@@ -74,15 +77,17 @@ async function formatPathToken(token) {
   if (!isPathOnDisk(file)) return token;
   try {
     // The last name resolves too, since a thrown message can name a link, such as the working directory's spelling.
-    displayPath = await formatRealDisplayPath(await findRealPath(file));
+    realFile = await findRealPath(file);
+    realRelativePath = relative(await realpath(process.cwd()), realFile);
   } catch {
     // A realpath error, such as for a link that loops, would hide the failure, so the path keeps its spelling.
     return `${await formatSpelledDisplayPath(file)}${punctuation}`;
   }
-  // A real path on another drive than the working directory has no relative form, so the path keeps its spelling.
-  if (isAbsolute(displayPath)) return `${await formatSpelledDisplayPath(file)}${punctuation}`;
+  // On Windows relative() gives an absolute path for a real path on another drive than the real path of the
+  // working directory, which has no relative form, so the path keeps its spelling.
+  if (isAbsolute(realRelativePath)) return `${await formatSpelledDisplayPath(file)}${punctuation}`;
 
-  return `${displayPath}${punctuation}`;
+  return `${formatForwardSlashes(realRelativePath) || '.'}${punctuation}`;
 }
 
 /**

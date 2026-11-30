@@ -550,6 +550,25 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
     }
   });
 
+  it('names a path of a thrown message by its spelling from a working directory reached through a link, when a folder of it is a link that loops', async (context) => {
+    const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
+
+    try {
+      await mkdir(join(folder, 'real'));
+      try {
+        await symlink(join(folder, 'real', 'loop'), join(folder, 'real', 'loop'), 'junction');
+        await symlink(join(folder, 'real'), join(folder, 'link'), 'junction');
+      } catch (error) {
+        if (error.code === 'EPERM') return context.skip('this account cannot create a link');
+        throw error;
+      }
+      await writeFile(join(folder, 'real', 'dwfb.config.mjs'), "import { fileURLToPath } from 'node:url';\nthrow new Error(fileURLToPath(new URL('./loop/a.js', import.meta.url)));\n");
+      assert.equal(runLoadConfig(join(folder, 'link'), 'dwfb.config.mjs'), 'The config file dwfb.config.mjs does not load. loop/a.js');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('names no absolute path and keeps a quoted slash in the message for an import with an encoded slash', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
     const displayFolder = await formatLoaderFolder(folder);

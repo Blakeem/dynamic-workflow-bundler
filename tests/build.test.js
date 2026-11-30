@@ -682,8 +682,10 @@ describe('build edge forms', () => {
   });
 
   it('reports an import of a folder, of a path with an encoded slash, and of the entry', async () => {
-    // The cycle names each module by its real path, which a temporary folder named by a short name differs from.
-    const folder = await realpath(await makeTemporaryFolder());
+    // Only the expected cycle takes the real path, since the cycle names each module by its real path and the
+    // input keeps the spelling of the temporary folder.
+    const folder = await makeTemporaryFolder();
+    const realFolder = await realpath(folder);
     await mkdir(join(folder, 'folder.js'));
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport './folder.js';\nimport './a%2Fb.js';\nimport './back.js';\n");
     await writeFile(join(folder, 'back.js'), "import './entry.js';\n");
@@ -694,7 +696,7 @@ describe('build edge forms', () => {
     assert.deepEqual(found, [
       'import-not-found The specifier "./folder.js" names a folder',
       'import-not-found The specifier "./a%2Fb.js" names no file path',
-      `import-cycle Modules import each other in a cycle: ${formatForwardSlashes(relative(process.cwd(), join(folder, 'entry.js')))} -> ${formatForwardSlashes(relative(process.cwd(), join(folder, 'back.js')))} -> ${formatForwardSlashes(relative(process.cwd(), join(folder, 'entry.js')))}`,
+      `import-cycle Modules import each other in a cycle: ${formatForwardSlashes(relative(process.cwd(), join(realFolder, 'entry.js')))} -> ${formatForwardSlashes(relative(process.cwd(), join(realFolder, 'back.js')))} -> ${formatForwardSlashes(relative(process.cwd(), join(realFolder, 'entry.js')))}`,
     ]);
   });
 });
