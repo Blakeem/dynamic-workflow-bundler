@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { PROBE_SCRIPT_FILE } from '../src/probe-script.js';
 import { runCommand } from './support/run-command.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
+const PROBE_DOC = new URL('../docs/probe.md', import.meta.url);
+const DOC_RUN_PATTERN = /^\$ dwfb (?<args>probe [^\n]*)\n(?<output>[^]*?)```$/m;
 const REPO_FOLDER = fileURLToPath(new URL('..', import.meta.url));
 const MEASURED_REPORT = fileURLToPath(new URL('./fixtures/runtime/runtime-probe.measured.json', import.meta.url));
 const MEASURED = JSON.parse(await readFile(MEASURED_REPORT, 'utf8'));
@@ -15,17 +17,7 @@ const FACT_COUNT = Object.keys(MEASURED.result.facts).length;
 const SCRIPT_PATH = '.claude/workflows/dwfb-probe.js';
 const WROTE_LINE = `Wrote the probe script to ${SCRIPT_PATH}. Run it as a workflow in Claude Code, save the result as JSON, and pass that file to dwfb probe --check.\n`;
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
-
-/** @returns {Promise<string>} */
-async function makeTemporaryFolder() {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-probe-'));
-  temporaryFolders.push(folder);
-  return folder;
-}
+after(removeTemporaryFolders);
 
 /**
  * @param {string} folder
@@ -169,5 +161,21 @@ describe('dwfb probe', () => {
     assert.match(stdout, /A difference means /);
     assert.match(stdout, /The facts do not cover /);
     assert.match(stdout, /a text that belongs to one launch or one session, such as the args, the budget total and the tokens a budget\nhas spent/);
+  });
+
+  it('prints what docs/probe.md shows, for the measured report with one fact changed', async () => {
+    const run = DOC_RUN_PATTERN.exec(await readFile(PROBE_DOC, 'utf8'))?.groups;
+    const measured = JSON.parse(await readFile(MEASURED_REPORT, 'utf8'));
+    const folder = await makeTemporaryFolder();
+
+    assert.ok(run !== undefined, 'docs/probe.md shows no $ dwfb probe command');
+    assert.equal(measured.result.facts['names: setTimeout id'], 'ok: number');
+    measured.result.facts['names: setTimeout id'] = 'ok: object';
+    await writeFile(join(folder, 'probe-report.json'), JSON.stringify(measured));
+    assert.deepEqual(runCommand(run.args.split(' '), folder), { status: 1, stdout: run.output, stderr: '' });
+  });
+
+  it('is listed in the main usage between map and simulate', () => {
+    assert.match(runCommand(['--help']).stdout, /\n {2}map [^]*\n {2}probe \(--out <file> \| --check <report>\)\n {35}Write a workflow script that returns facts about the runtime, or report\n {35}each fact[^]*\n {2}simulate /);
   });
 });

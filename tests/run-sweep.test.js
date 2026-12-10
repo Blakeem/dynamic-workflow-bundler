@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
+import { DOC_FILE_PATTERN } from './support/doc-example-files.js';
 import { runCommand } from './support/run-command.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
+const SWEEP_DOC = new URL('../docs/sweep.md', import.meta.url);
+const DOC_RUN_PATTERN = /^\$ dwfb (?<args>sweep [^\n]*)\n(?<output>[^]*?)```$/m;
 const META = "export const meta = { name: 'p', description: 'd' };\n";
 const SHOWN_SCRIPT = `${META}// @dead-agent-end no plan\nconst plan = await agent('Plan.', { label: 'plan' });\nif (plan === null) throw new Error('no plan');\nreturn { status: 'done' };\n`;
 const IGNORED_SCRIPT = `${META}// @dead-agent-end no plan\nawait agent('Plan.', { label: 'plan' });\nreturn { status: 'done' };\n`;
@@ -18,18 +21,14 @@ const IGNORED_OUTPUT = [
   '',
 ].join('\n');
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 /**
  * @returns {Promise<string>} A new folder of an ES module package that holds a script that shows the death of its
  *   role, a script that ignores it, and their scenarios file.
  */
 async function writeSweepFolder() {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-sweep-'));
-  temporaryFolders.push(folder);
+  const folder = await makeTemporaryFolder();
   await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
   await writeFile(join(folder, 'shown.js'), SHOWN_SCRIPT);
   await writeFile(join(folder, 'ignored.js'), IGNORED_SCRIPT);
@@ -126,5 +125,25 @@ describe('dwfb sweep', () => {
     assert.match(stdout, /The end text of a simulation is /);
     assert.match(stdout, /A new log line is /);
     assert.match(stdout, /\n {2}--scenarios <file> {3}Read the scenarios of the script from this file\.\n/);
+  });
+
+  it('prints what docs/sweep.md shows, for its example script and scenarios file', async () => {
+    const doc = await readFile(SWEEP_DOC, 'utf8');
+    const exampleFiles = [...doc.matchAll(DOC_FILE_PATTERN)].map((match) => match.groups);
+    const run = DOC_RUN_PATTERN.exec(doc)?.groups;
+    const folder = await makeTemporaryFolder();
+
+    assert.deepEqual(exampleFiles.map(({ path }) => path), ['.claude/workflows/fix.js', 'workflows/fix/scenarios.js']);
+    assert.ok(run !== undefined, 'docs/sweep.md shows no $ dwfb sweep command');
+    await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+    for (const { path, code } of exampleFiles) {
+      await mkdir(join(folder, dirname(path)), { recursive: true });
+      await writeFile(join(folder, path), code);
+    }
+    assert.deepEqual(runCommand(run.args.split(' '), folder), { status: 1, stdout: run.output, stderr: '' });
+  });
+
+  it('is listed in the main usage between snapshot and validate', () => {
+    assert.match(runCommand(['--help']).stdout, /\n {2}snapshot [^]*\n {2}sweep \[<script>\] \[--scenarios <file>\]\n {35}Run each scenario of a workflow script, then one scenario again per\n {35}role [^]*\n {2}validate /);
   });
 });

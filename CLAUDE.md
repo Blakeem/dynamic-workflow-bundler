@@ -125,8 +125,9 @@ Add a row before a new concept gets a name in code.
 - A change of a command's behavior changes its doc file in the same commit.
 - A new command gets a doc file, a row of the command table of `README.md` and the tests that run the examples
   of its doc file.
-- `tests/dwfb.test.js` runs the README quick start and each `$ dwfb` example of the doc files other than
-  `docs/locate.md` and `docs/validate.md`, and compares the output each example shows.
+- `tests/dwfb.test.js` runs the README quick start. The test file of each command's bin file, such as
+  `tests/run-map.test.js`, runs each `$ dwfb` example of the command's doc file other than `docs/locate.md`
+  and `docs/validate.md`. Each test compares the output each example shows.
   `tests/contract.test.js` compares the rule table of `docs/validate.md` with the rules of the contract.
 
 ## Code
@@ -141,7 +142,9 @@ Add a row before a new concept gets a name in code.
 - Tests use `node:test` and sit in `tests/`, one file per source file, named `<source file>.test.js`.
   Fixtures sit in `tests/fixtures/`. `npm test` is the gate.
 - A test of a property of the entire build, such as parity with ES modules, is one file named
-  `<property>.test.js`. A helper that several test files share sits in `tests/support/`.
+  `<property>.test.js`. The builds with a config file are such a property, in `tests/config-build.test.js`,
+  so that they run beside the other tests of `bin/run-build.js`. A helper that several test files share
+  sits in `tests/support/`.
 - A test of a rule holds one script that breaks the rule and one that passes it.
 - The command runs on Windows, Linux and macOS, and `npm test` runs on one of them at a time. A branch for
   one platform carries a test that runs on that platform and is skipped with its reason on the others. A
