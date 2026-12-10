@@ -10,6 +10,7 @@ import { expandParts, findExpandedOffset } from './expand-parts.js';
 import { findIncludeDirectives } from './find-include-directives.js';
 import { checkJsonFile } from './find-json-error.js';
 import { createFinding } from './finding.js';
+import { MISSING_FILE_CODES } from './missing-file-codes.js';
 import { normalizeSourceText, normalizeTextFile } from './normalize-source-text.js';
 import { formatOversizeReason, READ_BYTE_LIMIT } from './read-byte-limit.js';
 
@@ -57,8 +58,6 @@ import { formatOversizeReason, READ_BYTE_LIMIT } from './read-byte-limit.js';
  * @property {number} offset The offset of the directive in the entry's own text.
  */
 
-/** The error codes of a file system call on a path that names no file. */
-export const MISSING_FILE_CODES = new Set(['ENOENT', 'ENOTDIR']);
 const UNLISTABLE_FOLDER_CODES = new Set(['EACCES', 'EPERM']);
 
 // The Node.js module loader uses the JavaScript fs.realpath, which keeps letter case and Windows short names where fs.promises.realpath does not.

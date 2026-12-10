@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkModuleSyntax, hasModuleSyntax } from './check-module-syntax.js';
 import { isFolderPath } from './display-path.js';
 import { formatErrorCause } from './format-error-cause.js';
-import { MISSING_FILE_CODES } from './load-sources.js';
+import { MISSING_FILE_CODES } from './missing-file-codes.js';
 import { normalizeSourceText } from './normalize-source-text.js';
 import { formatOversizeReason, READ_BYTE_LIMIT } from './read-byte-limit.js';
 import { formatRealDisplayPath } from './real-path.js';

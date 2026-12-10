@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { formatDisplayPath, formatForwardSlashes } from './display-path.js';
-import { MISSING_FILE_CODES } from './load-sources.js';
+import { MISSING_FILE_CODES } from './missing-file-codes.js';
 
 /**
  * Gives one name to every spelling of a path, such as through a link or in another letter case on Windows.

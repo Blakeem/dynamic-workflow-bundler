@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { MISSING_FILE_CODES } from '../src/load-sources.js';
+import { MISSING_FILE_CODES } from '../src/missing-file-codes.js';
 import { writeScript } from '../src/write-script.js';
 
 /** @typedef {import('../src/format-document-file-line.js').DocumentFileOutcome} DocumentFileOutcome */

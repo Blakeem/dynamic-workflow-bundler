@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { MISSING_FILE_CODES } from './load-sources.js';
+import { MISSING_FILE_CODES } from './missing-file-codes.js';
 import { UsageError } from './usage-error.js';
 
 /**

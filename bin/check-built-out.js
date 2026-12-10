@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { formatBuildCommand } from '../src/build-command.js';
 import { formatDisplayPath } from '../src/display-path.js';
-import { MISSING_FILE_CODES } from '../src/load-sources.js';
+import { MISSING_FILE_CODES } from '../src/missing-file-codes.js';
 import { UsageError } from '../src/usage-error.js';
 
 /**

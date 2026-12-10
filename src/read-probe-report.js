@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isFolderPath } from './display-path.js';
 import { parseJson } from './find-json-error.js';
-import { MISSING_FILE_CODES } from './load-sources.js';
+import { MISSING_FILE_CODES } from './missing-file-codes.js';
 import { normalizeTextFile } from './normalize-source-text.js';
 import { isProbeReport, PROBE_NAME, PROBE_VERSION } from './probe-script.js';
 import { formatOversizeReason, READ_BYTE_LIMIT } from './read-byte-limit.js';

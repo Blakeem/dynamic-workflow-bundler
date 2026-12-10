@@ -1,16 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { printResult, printUsageError } from './print-result.js';
-import { runBuild } from './run-build.js';
-import { runCover } from './run-cover.js';
-import { runInspect } from './run-inspect.js';
-import { runLocate } from './run-locate.js';
-import { runMap } from './run-map.js';
-import { runProbe } from './run-probe.js';
-import { runSimulate } from './run-simulate.js';
-import { runSnapshot } from './run-snapshot.js';
-import { runSweep } from './run-sweep.js';
-import { runValidate } from './run-validate.js';
 
 const MAIN_USAGE = `Usage: dwfb <command> [options]
 
@@ -56,6 +46,8 @@ Run dwfb <command> --help to see the options of a command.
 process.exitCode = await runCommand(process.argv.slice(2));
 
 /**
+ * Imports the module of a command only when the command runs, since the modules of all commands together cost
+ * every call their load time.
  * @param {string[]} args
  * @returns {Promise<number>} The exit code.
  */
@@ -64,16 +56,16 @@ async function runCommand(args) {
 
   const isMainOption = command === '--version' || command === '--help';
 
-  if (command === 'build') return runBuild(commandArgs);
-  if (command === 'cover') return runCover(commandArgs);
-  if (command === 'inspect') return runInspect(commandArgs);
-  if (command === 'locate') return runLocate(commandArgs);
-  if (command === 'map') return runMap(commandArgs);
-  if (command === 'probe') return runProbe(commandArgs);
-  if (command === 'simulate') return runSimulate(commandArgs);
-  if (command === 'snapshot') return runSnapshot(commandArgs);
-  if (command === 'sweep') return runSweep(commandArgs);
-  if (command === 'validate') return runValidate(commandArgs);
+  if (command === 'build') return (await import('./run-build.js')).runBuild(commandArgs);
+  if (command === 'cover') return (await import('./run-cover.js')).runCover(commandArgs);
+  if (command === 'inspect') return (await import('./run-inspect.js')).runInspect(commandArgs);
+  if (command === 'locate') return (await import('./run-locate.js')).runLocate(commandArgs);
+  if (command === 'map') return (await import('./run-map.js')).runMap(commandArgs);
+  if (command === 'probe') return (await import('./run-probe.js')).runProbe(commandArgs);
+  if (command === 'simulate') return (await import('./run-simulate.js')).runSimulate(commandArgs);
+  if (command === 'snapshot') return (await import('./run-snapshot.js')).runSnapshot(commandArgs);
+  if (command === 'sweep') return (await import('./run-sweep.js')).runSweep(commandArgs);
+  if (command === 'validate') return (await import('./run-validate.js')).runValidate(commandArgs);
   if (isMainOption && commandArgs.length > 0) return printUsageError('dwfb', `The option ${command} takes no other argument, and ${JSON.stringify(commandArgs[0])} follows it.\n\n${MAIN_USAGE}`);
   if (command === '--version') return printResult(`${readVersion()}\n`);
   if (command === '--help') return printResult(MAIN_USAGE);

@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { isFolderPath } from './display-path.js';
-import { MISSING_FILE_CODES } from './load-sources.js';
+import { MISSING_FILE_CODES } from './missing-file-codes.js';
 import { READ_BYTE_LIMIT } from './read-byte-limit.js';
 import { UsageError } from './usage-error.js';
 
