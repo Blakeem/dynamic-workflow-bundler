@@ -4,9 +4,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { formatDisplayPath } from '../src/display-path.js';
 import { findRealPath, formatRealDisplayPath, formatSpelledDisplayPath } from '../src/real-path.js';
+import { FIXTURES } from './support/fixture-paths.js';
 import { readShortPath } from './support/read-short-path.js';
 
 const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-real-path-')));
@@ -52,7 +52,7 @@ describe('formatRealDisplayPath', () => {
 
   it('names a path whose real folder is on another drive as the working directory reaches it', async (context) => {
     const workFolder = process.cwd();
-    const otherDriveFolder = fileURLToPath(new URL('./fixtures/', import.meta.url));
+    const otherDriveFolder = FIXTURES;
     if (parse(otherDriveFolder).root.toLowerCase() === parse(folder).root.toLowerCase()) {
       return context.skip('the fixtures sit on the drive of the temporary folder');
     }

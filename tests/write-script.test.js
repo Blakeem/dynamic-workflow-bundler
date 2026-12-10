@@ -1,26 +1,18 @@
 import assert from 'node:assert/strict';
-import fsPromises, { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fsPromises, { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { writeScript } from '../src/write-script.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+const WRITE_FOLDER_PREFIX = 'dwfb-write-';
 
-/** @returns {Promise<string>} */
-async function makeTemporaryFolder() {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-write-'));
-  temporaryFolders.push(folder);
-  return folder;
-}
+after(removeTemporaryFolders);
 
 describe('writeScript', () => {
   it('replaces an earlier script and creates a missing folder', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(WRITE_FOLDER_PREFIX);
     await mkdir(join(folder, 'dist'));
     await writeFile(join(folder, 'dist', 'out.js'), 'earlier');
 
@@ -33,7 +25,7 @@ describe('writeScript', () => {
   });
 
   it('writes an out file whose name is as long as a file name may be', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(WRITE_FOLDER_PREFIX);
     const outName = `${'a'.repeat(252)}.js`;
 
     await writeScript(join(folder, outName), 'script');
@@ -42,7 +34,7 @@ describe('writeScript', () => {
   });
 
   it('removes the temporary file and names the out file when the rename fails', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(WRITE_FOLDER_PREFIX);
     const outFile = join(folder, 'out.js');
     await mkdir(outFile);
     await writeFile(join(outFile, 'kept.txt'), 'kept');
@@ -57,7 +49,7 @@ describe('writeScript', () => {
   });
 
   it('keeps the rename error when the temporary file cannot be removed', async (context) => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(WRITE_FOLDER_PREFIX);
     const outFile = join(folder, 'out.js');
     await mkdir(outFile);
     await writeFile(join(outFile, 'kept.txt'), 'kept');
@@ -79,7 +71,7 @@ describe('writeScript', () => {
   });
 
   it('names the out file when its folder cannot be created', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(WRITE_FOLDER_PREFIX);
     await writeFile(join(folder, 'file'), 'kept');
     const outFile = join(folder, 'file', 'dist', 'out.js');
 
@@ -94,7 +86,7 @@ describe('writeScript', () => {
   it('names the out file when the temporary file cannot be written', async (context) => {
     if (process.platform === 'win32') return context.skip('Windows ignores the write permission of a folder');
     if (process.getuid?.() === 0) return context.skip('root writes in every folder');
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(WRITE_FOLDER_PREFIX);
     const outFile = join(folder, 'out.js');
     await chmod(folder, 0o555);
 

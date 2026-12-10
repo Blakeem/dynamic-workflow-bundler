@@ -5,9 +5,13 @@ import { join } from 'node:path';
 /** @type {string[]} */
 const temporaryFolders = [];
 
-/** @returns {Promise<string>} A new folder that removeTemporaryFolders removes. */
-export async function makeTemporaryFolder() {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-command-'));
+/**
+ * @param {string} [prefix] The start of the folder's name, which names the test files that made it.
+ *   The default names the command test files.
+ * @returns {Promise<string>} A new folder that removeTemporaryFolders removes.
+ */
+export async function makeTemporaryFolder(prefix = 'dwfb-command-') {
+  const folder = await mkdtemp(join(tmpdir(), prefix));
   temporaryFolders.push(folder);
   return folder;
 }

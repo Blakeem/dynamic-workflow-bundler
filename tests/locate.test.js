@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { build, locate } from 'dynamic-workflow-bundler';
 import { formatCommandPath } from '../src/build-command.js';
 import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { writeCompileOverflowEntry } from './support/write-compile-overflow-entry.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
@@ -29,11 +29,9 @@ const FIXTURE_FILES = Object.freeze({
   'notes.md': 'first `line`\nsecond line\n',
   'part.js': 'const partValue = 2;\n',
 });
+const LOCATE_FOLDER_PREFIX = 'dwfb-locate-';
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 /**
  * Writes the fixture into a new folder and builds it.
@@ -42,8 +40,7 @@ after(async () => {
  *   folder, and the built script's lines.
  */
 async function writeBuiltFixture(banner = true) {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-locate-')));
-  temporaryFolders.push(folder);
+  const folder = await realpath(await makeTemporaryFolder(LOCATE_FOLDER_PREFIX));
   for (const [name, text] of Object.entries(FIXTURE_FILES)) await writeFile(join(folder, name), text);
   const entry = join(folder, 'entry.js');
   const script = join(folder, 'dist', 'workflow.js');
@@ -210,8 +207,7 @@ describe('locate', () => {
   });
 
   it('names --no-validate in the script-stale fix of a script whose build breaks the contract, and that command rewrites the script', async () => {
-    const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-locate-')));
-    temporaryFolders.push(folder);
+    const folder = await realpath(await makeTemporaryFolder(LOCATE_FOLDER_PREFIX));
     const entry = join(folder, 'entry.js');
     const script = join(folder, 'dist', 'workflow.js');
     await writeFile(entry, "export const meta = { name: 'clock', description: 'Reads the clock' };\nimport { stamp } from './clock.js';\nreturn stamp();\n");
@@ -239,8 +235,7 @@ describe('locate', () => {
   });
 
   it('names --no-validate in the script-stale fix of a script with no banner whose workflow\'s banner makes its build too large', async () => {
-    const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-locate-')));
-    temporaryFolders.push(folder);
+    const folder = await realpath(await makeTemporaryFolder(LOCATE_FOLDER_PREFIX));
     const entry = join(folder, 'entry.js');
     const script = join(folder, 'dist', 'workflow.js');
     const notes = join(folder, 'notes.txt');
@@ -261,8 +256,7 @@ describe('locate', () => {
   });
 
   it('names no --no-validate in the script-stale fix of a script with no banner whose workflow\'s banner gives its build a source finding', async () => {
-    const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-locate-')));
-    temporaryFolders.push(folder);
+    const folder = await realpath(await makeTemporaryFolder(LOCATE_FOLDER_PREFIX));
     const entry = join(folder, 'entry.js');
     const script = join(folder, 'dist', 'workflow.js');
     const config = join(folder, 'dwfb.config.mjs');
@@ -279,8 +273,7 @@ describe('locate', () => {
   });
 
   it('maps a line of a built script whose module calls Date.now(), which the contract check of a build refuses', async () => {
-    const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-locate-')));
-    temporaryFolders.push(folder);
+    const folder = await realpath(await makeTemporaryFolder(LOCATE_FOLDER_PREFIX));
     const entry = join(folder, 'entry.js');
     const script = join(folder, 'dist', 'workflow.js');
     await writeFile(entry, "export const meta = { name: 'clock', description: 'Reads the clock' };\nimport { stamp } from './clock.js';\nreturn stamp();\n");

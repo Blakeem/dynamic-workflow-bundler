@@ -5,15 +5,13 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, parse, relative } from 'node:path';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { loadConfig } from 'dynamic-workflow-bundler';
 import { formatForwardSlashes } from '../src/display-path.js';
 import { IS_MODULE_SYNTAX_DETECTED } from '../src/import-module-file.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
+import { CONFIG_FIXTURES, FIXTURES } from './support/fixture-paths.js';
 import { readShortPath } from './support/read-short-path.js';
 import { writeSizedFile } from './support/write-sized-file.js';
-
-const CONFIG_FIXTURES = fileURLToPath(new URL('./fixtures/config/', import.meta.url));
 
 /**
  * Loads a config file in a child process, since a test that names paths relative to a working directory needs
@@ -482,7 +480,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names a path of a load error by its spelling when its real folder is on another drive than the working directory', async (context) => {
     const folder = await mkdtemp(join(tmpdir(), 'dwfb-config-'));
-    const otherDriveFolder = fileURLToPath(new URL('./fixtures/', import.meta.url));
+    const otherDriveFolder = FIXTURES;
 
     try {
       if (parse(otherDriveFolder).root.toLowerCase() === parse(folder).root.toLowerCase()) {
@@ -498,7 +496,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names a path of a load error by its spelling from a working directory reached through a link, when its real folder is on another drive', async (context) => {
     const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-config-')));
-    const otherDriveFolder = fileURLToPath(new URL('./fixtures/', import.meta.url));
+    const otherDriveFolder = FIXTURES;
 
     try {
       if (parse(otherDriveFolder).root.toLowerCase() === parse(folder).root.toLowerCase()) {
@@ -516,7 +514,7 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
 
   it('names a path of a load error by its spelling from a working directory named by a Windows short name, when its real folder is on another drive', async (context) => {
     const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-config-')));
-    const otherDriveFolder = fileURLToPath(new URL('./fixtures/', import.meta.url));
+    const otherDriveFolder = FIXTURES;
 
     try {
       const shortFolder = readShortPath(folder);

@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { joinModules, nameSource } from '../src/join-modules.js';
 import { linkModules } from '../src/link-modules.js';
 import { loadSources } from '../src/load-sources.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 /**
  * Writes the files into a new folder and joins its `entry.js` as a build does.
@@ -18,8 +15,7 @@ after(async () => {
  * @param {boolean} hasBanner
  */
 async function joinFiles(files, hasBanner) {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-join-')));
-  temporaryFolders.push(folder);
+  const folder = await realpath(await makeTemporaryFolder('dwfb-join-'));
   for (const [name, text] of Object.entries(files)) await writeFile(join(folder, name), text);
   const entryFile = join(folder, 'entry.js');
   const { sources, findings } = await loadSources(entryFile, hasBanner);

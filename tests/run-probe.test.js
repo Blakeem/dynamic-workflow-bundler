@@ -165,7 +165,7 @@ describe('dwfb probe', () => {
 
   it('prints what docs/probe.md shows, for the measured report with one fact changed', async () => {
     const run = DOC_RUN_PATTERN.exec(await readFile(PROBE_DOC, 'utf8'))?.groups;
-    const measured = JSON.parse(await readFile(MEASURED_REPORT, 'utf8'));
+    const measured = structuredClone(MEASURED);
     const folder = await makeTemporaryFolder();
 
     assert.ok(run !== undefined, 'docs/probe.md shows no $ dwfb probe command');

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir, realpath, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { join, parse as parsePath, relative, sep } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { parse } from 'acorn';
 import { build, cover, sweep } from 'dynamic-workflow-bundler';
 import { BANNER_END, BANNER_START } from '../src/banner.js';
@@ -12,24 +11,15 @@ import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { FIXES } from '../src/finding.js';
 import { PARSE_OPTIONS } from '../src/parse-source.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
+import { FIXTURES, MODULES_ENTRY } from './support/fixture-paths.js';
 import { runBuiltScript } from './support/run-built-script.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { writeCompileOverflowEntry } from './support/write-compile-overflow-entry.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
-const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
-const MODULES_ENTRY = join(FIXTURES, 'modules', 'entry.js');
+const BUILD_FOLDER_PREFIX = 'dwfb-build-';
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
-
-/** @returns {Promise<string>} */
-async function makeTemporaryFolder() {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-build-'));
-  temporaryFolders.push(folder);
-  return folder;
-}
+after(removeTemporaryFolders);
 
 /**
  * @param {string} firstPath
@@ -199,7 +189,7 @@ describe('build findings', () => {
   });
 
   it('reports source-too-large alone for an entry larger than READ_BYTE_LIMIT, and writes nothing', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     await writeSizedFile(entry, READ_BYTE_LIMIT + 1);
     const entryPath = formatForwardSlashes(relative(await realpath(process.cwd()), await realpath(entry)));
@@ -224,7 +214,7 @@ describe('build findings', () => {
   });
 
   it('builds a script of READ_BYTE_LIMIT bytes with validate: false, and reports script-too-large alone on the entry for one byte more, with validate on or off', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     await writeFile(entry, "export const meta = { name: 'p', description: 'd' };\nimport notes from './notes.txt';\nreturn notes;\n");
@@ -263,7 +253,7 @@ describe('build findings', () => {
 
 describe('build text handling', () => {
   it('reads CRLF as LF and drops a byte order mark', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "\uFEFFexport const meta = { name: 'p', description: 'd' };\r\nimport { value } from './value.js';\r\nreturn value;\r\n");
     await writeFile(join(folder, 'value.js'), '\uFEFFexport const value = `a\r\nb`;\r\n');
 
@@ -277,7 +267,7 @@ describe('build text handling', () => {
   });
 
   it('builds an entry with no import to its own text when the banner is off', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const text = "export const meta = {\n  name: 'plain',\n  description: 'd',\n};\n\nconst done = await agent('x');\nreturn `${done}\nend`;";
     await writeFile(join(folder, 'entry.js'), `\uFEFF${text.replaceAll('\n', '\r\n')}`);
 
@@ -287,7 +277,7 @@ describe('build text handling', () => {
   });
 
   it('puts the banner on its own line when the meta statement ends the file', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };');
 
     const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'build', 'out.js'), write: false });
@@ -296,7 +286,7 @@ describe('build text handling', () => {
   });
 
   it('keeps the line count of a multi-line import and export', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport {\n  value,\n} from './value.js';\nreturn value();\n");
     await writeFile(join(folder, 'value.js'), 'export default\nfunction named() {\n  return named.name;\n}\nexport {\n  named as value,\n};\n');
 
@@ -310,7 +300,7 @@ describe('build text handling', () => {
 
 describe('build of text files, JSON files and parts', () => {
   it('imports a text file as its exact content, with each of its lines on a line of the built script', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const prompt = "Review `this` change.\nKeep ${literal} and \\n as written.\nimport { nothing } from './nowhere.js';\n// @include ./part.js\nNo line break at the end";
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport prompt from './prompt.md';\nimport again from './prompt.md';\nreturn [prompt, again];\n");
     await writeFile(join(folder, 'prompt.md'), prompt);
@@ -328,7 +318,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('drops a byte order mark and reads CRLF as LF in a text file, and keeps a lone CR', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport notes from './notes.txt';\nimport empty from './empty.txt' with { type: 'text' };\nreturn [notes, empty];\n");
     await writeFile(join(folder, 'notes.txt'), '\uFEFFone\r\ntwo\rthree\n');
     await writeFile(join(folder, 'empty.txt'), '');
@@ -339,7 +329,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('gives every importer of a JSON file one object, equal to what JSON.parse gives', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const json = '{\n  "name": "review",\n  "limits": [1, 2.5, -3e2],\n  "__proto__": { "own": true },\n  "text": "a`b${c}\\\\d"\n}\n';
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { first } from './first.js';\nimport { second } from './second.js';\nimport settings from './settings.json';\nreturn [first === second, first === settings, settings];\n");
     await writeFile(join(folder, 'first.js'), "import settings from './settings.json';\nexport const first = settings;\n");
@@ -359,7 +349,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('builds an entry of meta and directives over parts cut at statement boundaries to the original bytes', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const original = [
       'export const meta = {',
       "  name: 'cut',",
@@ -400,7 +390,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('puts each part line byte for byte in the built script, and lists every text file, JSON file and part', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await mkdir(join(folder, 'parts'));
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { label } from './label.js';\n// @include parts/setup.js\nreturn [label, notes, count];\n");
     await writeFile(join(folder, 'label.js'), "import settings from './settings.json';\nexport const label = settings.label;\n");
@@ -419,7 +409,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('reports a finding in a part at the part\'s line, and an entry finding below a part at the entry\'s line', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\n// @include ./part.js\nconst ok = 2;\n');
     await writeFile(join(folder, 'part.js'), 'log(1);\nconst ok = 1;\n');
     await writeFile(join(folder, 'clean.js'), "export const meta = { name: 'p', description: 'd' };\n// @include ./clean-part.js\nconst __dwfb_entry = 1;\nimport './missing.js';\n");
@@ -439,7 +429,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('reports source-too-deep in a part at the deep code\'s line in the part', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\n// @include ./part.js\nreturn v;\n');
     await writeFile(join(folder, 'part.js'), `const a = { b: 1 };\nconst v = typeof a${'.b'.repeat(20000)};\n`);
 
@@ -449,7 +439,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('reports source-too-deep at line 1, column 1 of the entry for a script V8 cannot compile, with check and validate on or off', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     await writeCompileOverflowEntry(entry);
@@ -479,7 +469,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('reports an import that reads a text file of this build as a module', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport source from './a.js' with { type: 'text' };\nimport { a } from './a.js';\nreturn [a, source];\n");
     await writeFile(join(folder, 'a.js'), 'export const a = 1;\n');
 
@@ -491,7 +481,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('builds an entry that imports only text files and declares Object, Symbol and JSON', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport prompt from './prompt.md';\nconst Object = 1;\nclass Symbol {}\nconst JSON = 2;\nreturn [prompt, Object, JSON];\n");
     await writeFile(join(folder, 'prompt.md'), 'p');
 
@@ -502,7 +492,7 @@ describe('build of text files, JSON files and parts', () => {
   });
 
   it('reports include-not-found for a folder, an empty path and a NUL, and refuses an out that is a part', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await mkdir(join(folder, 'folder.js'));
     await writeFile(join(folder, 'part.js'), 'log(1);\n');
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\n// @include ./folder.js\n// @include\n// @include ./a\0b.js\n');
@@ -521,7 +511,7 @@ describe('build of text files, JSON files and parts', () => {
 
 describe('build edge forms', () => {
   it('exports string names, __proto__ and an anonymous default function declaration', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(
       join(folder, 'entry.js'),
       "export const meta = { name: 'p', description: 'd' };\nimport anonymous, { 'two words' as spaced, __proto__ as proto } from './names.js';\nreturn [anonymous(), anonymous.name, spaced, proto];\n",
@@ -534,7 +524,7 @@ describe('build edge forms', () => {
   });
 
   it('binds an import of the string export name "*" to that export, and a namespace import to the namespace', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { '*' as star } from './star.js';\nimport * as all from './star.js';\nreturn [star, Object.keys(all)];\n");
     await writeFile(join(folder, 'star.js'), "const a = 1;\nexport { a as '*' };\nexport const other = 2;\n");
 
@@ -545,7 +535,7 @@ describe('build edge forms', () => {
   });
 
   it('exports a parenthesized default value, and keeps a parenthesized class expression out of the module scope', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(
       join(folder, 'entry.js'),
       "export const meta = { name: 'p', description: 'd' };\nimport object from './object.js';\nimport run from './run.js';\nimport Exported, { isBound } from './named.js';\nimport three from './three.js';\nreturn [object.a, run(), run.name, Exported.name, isBound, three];\n",
@@ -562,7 +552,7 @@ describe('build edge forms', () => {
   });
 
   it('keeps apart the statements around a removed import or export list, in code with no semicolons', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(
       join(folder, 'entry.js'),
       [
@@ -599,7 +589,7 @@ describe('build edge forms', () => {
   });
 
   it('reports a block comment that opens on the meta line and ends on a later line', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' }; /* note\n */\nimport { a } from './a.js';\nreturn a;\n");
     await writeFile(join(folder, 'a.js'), 'export const a = 1;\n');
 
@@ -609,7 +599,7 @@ describe('build edge forms', () => {
   });
 
   it('escapes a line terminator in a module path inside its comment line', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { a } from './a\\u2028b.js';\nreturn a;\n");
     await writeFile(join(folder, 'a\u2028b.js'), 'export const a = 1;\n');
 
@@ -620,7 +610,7 @@ describe('build edge forms', () => {
   });
 
   it('reports a module that starts with a #! line, which cannot sit inside a script', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport './tool.js';\n");
     await writeFile(join(folder, 'tool.js'), '#!/usr/bin/env node\nlog(1);\n');
 
@@ -630,7 +620,7 @@ describe('build edge forms', () => {
   });
 
   it('freezes and tags a module namespace when the module declares its own Object and Symbol, and refuses an entry that does', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport * as shadow from './shadow.js';\nreturn [Object.isFrozen(shadow), shadow.keys, Object.prototype.toString.call(shadow)];\n");
     await writeFile(join(folder, 'shadow.js'), 'const Object = { freeze: () => null, defineProperty: () => null };\nconst Symbol = {};\nexport const keys = Object.freeze();\n');
     await writeFile(join(folder, 'shadowing-entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport './shadow.js';\nif (true) { var Object = 1; }\nfunction Symbol() {}\n");
@@ -643,7 +633,7 @@ describe('build edge forms', () => {
   });
 
   it('gives a namespace import the toStringTag and the own keys of an ES module namespace', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(
       join(folder, 'entry.js'),
       "export const meta = { name: 'p', description: 'd' };\nimport * as values from './values.mjs';\nreturn [Object.prototype.toString.call(values), Object.getOwnPropertyDescriptor(values, Symbol.toStringTag), Reflect.ownKeys(values)];\n",
@@ -661,7 +651,7 @@ describe('build edge forms', () => {
   });
 
   it('allows code on the meta line of an entry that imports nothing', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" }; const value = 2;\nreturn value;\n');
 
     const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), write: false });
@@ -670,7 +660,7 @@ describe('build edge forms', () => {
   });
 
   it('reports a template literal that spans the meta line break of an entry with no import, unless the banner is off', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const text = 'export const meta = { name: "p", description: "d" }; const p = `one\ntwo`;\nreturn p;\n';
     await writeFile(join(folder, 'entry.js'), text);
 
@@ -684,7 +674,7 @@ describe('build edge forms', () => {
   it('reports an import of a folder, of a path with an encoded slash, and of the entry', async () => {
     // Only the expected cycle takes the real path, since the cycle names each module by its real path and the
     // input keeps the spelling of the temporary folder.
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const realFolder = await realpath(folder);
     await mkdir(join(folder, 'folder.js'));
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport './folder.js';\nimport './a%2Fb.js';\nimport './back.js';\n");
@@ -703,7 +693,7 @@ describe('build edge forms', () => {
 
 describe('build output and usage errors', () => {
   it('leaves an earlier built script in place when the build has a finding', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\nreturn 1;\n');
     await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js') });
     const earlier = await readFile(join(folder, 'out.js'), 'utf8');
@@ -717,7 +707,7 @@ describe('build output and usage errors', () => {
   });
 
   it('creates the folder of out and leaves no temporary file', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\nreturn 1;\n');
 
     await build({ entry: join(folder, 'entry.js'), out: join(folder, 'dist', 'nested', 'out.js') });
@@ -726,7 +716,7 @@ describe('build output and usage errors', () => {
   });
 
   it('writes nothing with write: false', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\nreturn 1;\n');
 
     const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'dist', 'out.js'), write: false });
@@ -736,7 +726,7 @@ describe('build output and usage errors', () => {
   });
 
   it('refuses to write over an existing file at out that is no built script, keeps its bytes, and replaces a built script', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     const notes = '# Notes\n\nWritten by hand.\n';
@@ -757,7 +747,7 @@ describe('build output and usage errors', () => {
   });
 
   it('gives the result of a build with write: false or check on a hand-written file at out, and writes nothing', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     const notes = '# Notes\n';
@@ -773,7 +763,7 @@ describe('build output and usage errors', () => {
   });
 
   it('refuses a hand-written file at out before the findings of a build', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const out = join(folder, 'out.js');
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport x from 'package';\n");
     await writeFile(out, '# Notes\n');
@@ -783,7 +773,7 @@ describe('build output and usage errors', () => {
   });
 
   it('rejects a missing entry, a missing out, an out that is a source, a folder or inside a file, a path that ends in a separator, . or .., and options of another shape', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await mkdir(join(folder, 'dist'));
     await writeFile(join(folder, 'notes.txt'), 'notes\n');
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { a } from './a.js';\nreturn a;\n");
@@ -817,7 +807,7 @@ describe('build output and usage errors', () => {
   });
 
   it('rejects an out on another drive than the entry while the banner is on', async (context) => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     if (hasSameRoot(folder, FIXTURES)) return context.skip('the fixtures sit on the drive of the temporary folder');
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\nreturn 1;\n');
     const out = join(FIXTURES, 'never-written.js');
@@ -827,7 +817,7 @@ describe('build output and usage errors', () => {
   });
 
   it('reports import-not-found for a module that a link places on another drive than the entry', async (context) => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     if (hasSameRoot(folder, FIXTURES)) return context.skip('the fixtures sit on the drive of the temporary folder');
     await symlink(join(FIXTURES, 'modules', 'lib'), join(folder, 'linked'), 'junction');
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport './linked/side-effect.js';\n");
@@ -839,7 +829,7 @@ describe('build output and usage errors', () => {
   });
 
   it('reports include-not-found for a part that a link places on another drive than the entry', async (context) => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     if (hasSameRoot(folder, FIXTURES)) return context.skip('the fixtures sit on the drive of the temporary folder');
     await symlink(join(FIXTURES, 'modules', 'lib'), join(folder, 'linked'), 'junction');
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\n// @include ./linked/side-effect.js\n');
@@ -851,7 +841,7 @@ describe('build output and usage errors', () => {
   });
 
   it('names a module behind a linked folder by its real path in the path comment', async (context) => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await mkdir(join(folder, 'project'));
     await mkdir(join(folder, 'shared'));
     await writeFile(join(folder, 'shared', 'm.js'), 'export const m = 1;\n');
@@ -869,7 +859,7 @@ describe('build output and usage errors', () => {
   });
 
   it('evaluates a module that two different specifiers reach once', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await mkdir(join(folder, 'lib'));
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { count } from './lib/count.js';\nimport { again } from './lib/../lib/again.js';\nreturn [count, again];\n");
     await writeFile(join(folder, 'lib', 'count.js'), "log('count');\nexport const count = 1;\n");
@@ -884,7 +874,7 @@ describe('build output and usage errors', () => {
   });
 
   it('reports entry-export for an empty export list in the entry instead of a script that does not compile', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), 'export const meta = { name: "p", description: "d" };\nexport {};\nreturn 1;\n');
 
     const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), write: false });
@@ -898,7 +888,7 @@ describe('build output and usage errors', () => {
  * @returns {Promise<{ folder: string, result: import('../src/build.js').BuildResult }>}
  */
 async function buildFiles(files) {
-  const folder = await makeTemporaryFolder();
+  const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
   for (const [name, text] of Object.entries(files)) {
     await writeFile(join(folder, name), name === 'entry.js' ? `export const meta = { name: 'p', description: 'd' };\n${text}` : text);
   }
@@ -1094,7 +1084,7 @@ describe('build check', () => {
    * @returns {Promise<{ folder: string, entry: string, out: string }>}
    */
   async function writeBuiltProject() {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'p', description: 'd' };\nimport { a } from './a.js';\nimport notes from './notes.md';\nimport settings from './settings.json';\n// @include ./part.js\nreturn [a, notes, settings, p];\n");
     await writeFile(join(folder, 'part.js'), 'const p = 1;\nconst q = 2;\n');
     await writeFile(join(folder, 'a.js'), 'export const a = () => b;\nconst b = 2;\n');
@@ -1231,7 +1221,7 @@ describe('build contract check', () => {
   }
 
   it('reports the clock in a module, the random source in a part and an undefined name in the entry at their source positions, and leaves the earlier script in place', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     await writeFile(entry, `${META}import { stamp } from './clock.js';\n// @include ./part.js\nconst loaded = require('x');\nreturn [stamp(), pick, loaded];\n`);
@@ -1284,7 +1274,7 @@ describe('build contract check', () => {
   });
 
   it('reports meta-name-invalid at the opening brace of a meta object with no name', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta =\n  { description: 'd' };\nreturn 1;\n");
 
     const result = await build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), write: false });
@@ -1295,7 +1285,7 @@ describe('build contract check', () => {
   });
 
   it('reports global-undefined in a module whose scope reads a name that the entry writes on globalThis later', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), "export const meta = { name: 'a', description: 'b' };\nimport { a } from './m.js';\nglobalThis.late = a;\n");
     await writeFile(join(folder, 'm.js'), 'export const a = late;\n');
 
@@ -1308,7 +1298,7 @@ describe('build contract check', () => {
   });
 
   it('reports schema-api-refused at the keyword of a schema that the entry imports from a module, writes nothing, and builds with validate: false', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     await writeFile(entry, `${META}import { REVIEW_SCHEMA } from './schemas.js';\nreturn await agent('p', { label: 'review', schema: REVIEW_SCHEMA });\n`);
@@ -1327,7 +1317,7 @@ describe('build contract check', () => {
   });
 
   it('builds a script of SCRIPT_BYTE_LIMIT bytes, reports script-too-large on the entry for one byte more, and every other finding beside it', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     const requireEntry = join(folder, 'require-entry.js');
@@ -1360,7 +1350,7 @@ describe('build contract check', () => {
   });
 
   it('reports runtime-reserved-name at an import alias in its source, with validate on or off', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     await writeFile(entry, `${META}import { a as __wRg$x } from './m.js';\n`);
     await writeFile(join(folder, 'm.js'), 'export const a = 1;\n');
@@ -1380,7 +1370,7 @@ describe('build contract check', () => {
   });
 
   it('checks the built script before the comparison of check, and compares with validate: false', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     const entry = join(folder, 'entry.js');
     const out = join(folder, 'out.js');
     await writeFile(entry, `${META}return Date.now();\n`);
@@ -1394,7 +1384,7 @@ describe('build contract check', () => {
   });
 
   it('rejects validate that is not a boolean', async () => {
-    const folder = await makeTemporaryFolder();
+    const folder = await makeTemporaryFolder(BUILD_FOLDER_PREFIX);
     await writeFile(join(folder, 'entry.js'), `${META}return 1;\n`);
 
     await assert.rejects(build({ entry: join(folder, 'entry.js'), out: join(folder, 'out.js'), validate: 'no' }), (error) => error.name === 'UsageError' && error.message === 'build() takes validate as a boolean');

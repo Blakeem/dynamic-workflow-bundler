@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { simulate } from 'dynamic-workflow-bundler';
 import { createInspection } from '../src/create-inspection.js';
 import { findSimulateFixture } from './support/find-simulate-fixture.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
 const RUNTIME_FIXTURES = new URL('./fixtures/runtime/', import.meta.url);
 const META = "export const meta = { name: 'p', description: 'd' }\n";
@@ -16,10 +16,7 @@ const PASSING_SCHEMA = "schema: { type: 'object' }";
 const PROGRESS_KEYS = ['type', 'index', 'title', 'phaseIndex', 'phaseTitle'];
 const EVENT_LISTS = { call: 'calls', child: 'childCalls', phase: 'phases', log: 'logs' };
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 /**
  * @param {string} name
@@ -27,10 +24,9 @@ after(async () => {
  * @returns {Promise<string>} The path of a new script in a new folder.
  */
 async function writeScript(name, text) {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-trace-events-'));
+  const folder = await makeTemporaryFolder('dwfb-trace-events-');
   const script = join(folder, name);
 
-  temporaryFolders.push(folder);
   await writeFile(script, text);
   return script;
 }

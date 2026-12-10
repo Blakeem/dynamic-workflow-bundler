@@ -1,24 +1,20 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { build } from 'dynamic-workflow-bundler';
 import { checkContract, SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { findPosition } from '../src/source-position.js';
 import { DEEP_REGEXP_LITERAL } from './support/deep-regexp-literal.js';
+import { FIXTURES, MODULES_ENTRY } from './support/fixture-paths.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
-const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
 const META = "export const meta = { name: 'p', description: 'd' }\n";
 const TREE_DEPTH = 20000;
 const PARSER_DEPTH = 1200;
 const REFUSED_SCHEMA = "{ type: 'object', anyOf: [{ required: ['a'] }] }";
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 // Rules that the case table cannot hold apart, each with one script that breaks it and one that passes it.
 const RULE_CASES = [
@@ -238,7 +234,7 @@ describe('checkContract', () => {
   });
 
   it('passes the script that the build gives for the modules fixture', async () => {
-    const result = await build({ entry: join(FIXTURES, 'modules', 'entry.js'), out: join(FIXTURES, 'modules', 'out.js'), write: false });
+    const result = await build({ entry: MODULES_ENTRY, out: join(FIXTURES, 'modules', 'out.js'), write: false });
 
     assert.equal(result.ok, true);
     assert.deepEqual(checkContract(result.script, 'out.js'), []);
@@ -476,8 +472,7 @@ describe('checkContract on the schema of an agent() call', () => {
  * @returns {Promise<string>} The built script.
  */
 async function buildScript(files) {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-contract-')));
-  temporaryFolders.push(folder);
+  const folder = await realpath(await makeTemporaryFolder('dwfb-contract-'));
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(folder, path)), { recursive: true });
     await writeFile(join(folder, path), path === 'entry.js' ? `${META}${text}` : text);

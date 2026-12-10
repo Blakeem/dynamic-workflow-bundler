@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,7 @@ import { simulateWithCompile, simulateWithDeadCall } from '../src/simulate.js';
 import { SCENARIOS } from './fixtures/simulate/scenarios.js';
 import { findSimulateFixture } from './support/find-simulate-fixture.js';
 import { nestValue, OUT_OF_STACK_DEPTH } from './support/nest-value.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
 const INVALID_SCHEMA_START = 'agent({schema}) received an invalid JSON Schema: ';
@@ -23,10 +23,9 @@ const ARGS_STRINGIFY_OUT_OF_STACK_DEPTH = 5000;
 const schemaProbe = JSON.parse(await readFile(new URL('./fixtures/runtime/schema-probe.measured.json', import.meta.url), 'utf8'));
 const CHILD_PROBE_FOLDER = new URL('./fixtures/runtime/child-probe/', import.meta.url);
 const childProbes = JSON.parse(await readFile(new URL('child-probes.measured.json', CHILD_PROBE_FOLDER), 'utf8'));
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+const SIMULATE_FOLDER_PREFIX = 'dwfb-simulate-';
+
+after(removeTemporaryFolders);
 
 /**
  * @param {string} name
@@ -34,10 +33,9 @@ after(async () => {
  * @returns {Promise<string>} The path of a new script in a new folder.
  */
 async function writeScript(name, body) {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-simulate-'));
+  const folder = await makeTemporaryFolder(SIMULATE_FOLDER_PREFIX);
   const script = join(folder, name);
 
-  temporaryFolders.push(folder);
   await writeFile(script, `export const meta = { name: 'p', description: 'd' }\n${body}`);
   return script;
 }
@@ -463,9 +461,8 @@ describe('a refused script', () => {
   });
 
   it('refuses a script larger than READ_BYTE_LIMIT as validate() refuses it', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'dwfb-simulate-'));
+    const folder = await makeTemporaryFolder(SIMULATE_FOLDER_PREFIX);
     const script = join(folder, 'workflow.js');
-    temporaryFolders.push(folder);
     await writeSizedFile(script, READ_BYTE_LIMIT + 1);
     const trace = await simulateScript(script);
 

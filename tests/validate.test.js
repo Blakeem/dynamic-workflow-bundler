@@ -1,29 +1,25 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { validate } from 'dynamic-workflow-bundler';
 import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 
 const META = "export const meta = { name: 'p', description: 'd' };\n";
 const INVALID_BYTE = 0xff;
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 /**
  * @param {string | Buffer} content
  * @returns {Promise<{ folder: string, script: string }>} A new folder, and the script written in it.
  */
 async function writeTemporaryScript(content) {
-  const folder = await mkdtemp(join(tmpdir(), 'dwfb-validate-'));
+  const folder = await makeTemporaryFolder('dwfb-validate-');
   const script = join(folder, 'workflow.js');
-  temporaryFolders.push(folder);
   await writeFile(script, content);
   return { folder, script };
 }

@@ -1,26 +1,22 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { SCRIPT_BYTE_LIMIT } from '../src/check-contract.js';
 import { loadSources } from '../src/load-sources.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { readShortPath } from './support/read-short-path.js';
+import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { writeSizedFile } from './support/write-sized-file.js';
 
-const temporaryFolders = [];
-after(async () => {
-  for (const folder of temporaryFolders) await rm(folder, { recursive: true, force: true });
-});
+after(removeTemporaryFolders);
 
 /**
  * @param {Record<string, string | Buffer>} texts Each file's text or bytes by its name.
  * @returns {Promise<string>} The real path of the folder.
  */
 async function writeFolder(texts) {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), 'dwfb-load-')));
-  temporaryFolders.push(folder);
+  const folder = await realpath(await makeTemporaryFolder('dwfb-load-'));
   for (const [name, text] of Object.entries(texts)) await writeFile(join(folder, name), text);
   return folder;
 }
