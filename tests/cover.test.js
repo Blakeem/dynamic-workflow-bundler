@@ -9,6 +9,7 @@ import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { FIXES } from '../src/finding.js';
 import { formatSimulationEnd } from '../src/format-simulation-end.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
+import { formatSavingScenarios } from './support/format-saving-scenarios.js';
 import { placeOf } from './support/place-of.js';
 
 const FIXTURE_FOLDER = fileURLToPath(new URL('./fixtures/cover/', import.meta.url));
@@ -182,6 +183,13 @@ describe('cover', () => {
     ]);
     assert.deepEqual(result.throwSites, [{ ...placeOf(builtText, "new Error('empty plan')"), template: 'empty plan', reached: false, unreachedReason: 'the planner gives a plan for every input' }]);
     assert.deepEqual(result.findings.map(({ rule, line, column }) => ({ rule, line, column })), [{ rule: 'end-state-unreached', ...haltedPlace }]);
+  });
+
+  it('runs every scenario against the text it read first when the script is saved during the first simulation', async () => {
+    const result = await cover(await writeFiles('saved', "await agent('Run.', { label: 'work' });\nreturn { status: 'done' };\n", formatSavingScenarios('saved')));
+
+    assert.deepEqual([result.ok, result.unread, result.findings], [true, [], []]);
+    assert.deepEqual(result.roles?.map(({ role }) => role), ['work']);
   });
 
   it('rejects options of another shape', async () => {

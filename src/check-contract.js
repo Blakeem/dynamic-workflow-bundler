@@ -5,6 +5,7 @@ import { isStackOverflowError } from './is-stack-overflow-error.js';
 import { readKeyName, readMetaObject } from './meta-statement.js';
 import { readScope } from './module-scope.js';
 import { findSyntaxErrorOffset, formatSyntaxErrorReason, isStackSpaceError, PARSE_OPTIONS, parseSource } from './parse-source.js';
+import { isWithinBranch, readLoopPlaces } from './read-loop-places.js';
 import { readPositionText } from './source-position.js';
 import { EXPORT_TYPES, findDeepestNode, isFunctionNode, listChildNodes, listDeclaredNames, listNameChildren, listPatternIdentifiers, listPatternTargets } from './syntax-tree.js';
 import { walkScopes } from './walk-scopes.js';
@@ -12,7 +13,15 @@ import { walkScopes } from './walk-scopes.js';
 /** @typedef {import('./finding.js').Finding} Finding */
 /** @typedef {import('./syntax-tree.js').SyntaxNode} SyntaxNode */
 /** @typedef {(rule: string, message: string, offset: number, name?: string) => void} AddFinding `name` is the name the finding reports, for a rule whose fix depends on it. */
-/** @typedef {{ start: number, end: number }} DefinedRange The offsets that a reference starts at or after and ends at or before. */
+/** @typedef {import('./read-loop-places.js').Branch} Branch */
+/** @typedef {import('./read-loop-places.js').LoopPlace} LoopPlace */
+/**
+ * @typedef {object} DefinedRange
+ * @property {number} start The offset that a reference starts at or after.
+ * @property {number} end The offset that a reference ends at or before.
+ * @property {Branch | null} laterRoundBranch For a range that a later round runs after the write, the branch of the
+ *   write, else null.
+ */
 
 export const SCRIPT_PARSER_DEPTH_MESSAGE = 'The script nests code deeper than the parser can read';
 /** The message of the source-too-deep finding for a script that a tree walk or V8's compile overflows on. */
@@ -241,6 +250,7 @@ function checkBodyNodes(bodyProgram, addFinding) {
   const typeofOperands = new Set();
   const assignedNodes = new Set();
   const deferredNodes = new Set();
+  const loopPlaces = readLoopPlaces(bodyProgram);
   const immediateFunctions = new WeakSet();
   const globalThisDefinedRanges = new Map();
   const isGlobal = (node, name) => node.type === 'Identifier' && node.name === name && freeNodes.has(node);
@@ -282,10 +292,10 @@ function checkBodyNodes(bodyProgram, addFinding) {
     if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left.type !== 'VariableDeclaration') {
       for (const identifier of listPatternIdentifiers(node.left)) assignedNodes.add(identifier);
     }
-    const definingWrite = readDefiningWrite(node);
+    const definingWrite = readDefiningWrite(node, loopPlaces.get(node) ?? null);
     for (const target of definingWrite.targets) {
       const globalThisName = readGlobalThisName(target);
-      if (globalThisName !== null) globalThisDefinedRanges.set(globalThisName, [...(globalThisDefinedRanges.get(globalThisName) ?? []), definingWrite.definedRange]);
+      if (globalThisName !== null) globalThisDefinedRanges.set(globalThisName, [...(globalThisDefinedRanges.get(globalThisName) ?? []), ...definingWrite.definedRanges]);
     }
 
     const immediateFunction = readImmediateFunction(node);
@@ -295,7 +305,7 @@ function checkBodyNodes(bodyProgram, addFinding) {
   };
 
   visit(bodyProgram, false);
-  checkUndefinedNames(freeReferences, { typeofOperands, assignedNodes, deferredNodes, globalThisDefinedRanges }, addFinding);
+  checkUndefinedNames(freeReferences, { typeofOperands, assignedNodes, deferredNodes, loopPlaces, globalThisDefinedRanges }, addFinding);
   checkAgentSchemas(bodyProgram, (node) => node.type === 'CallExpression' && isGlobalCall(node, 'agent'), isGlobal, addFinding);
 }
 
@@ -572,21 +582,28 @@ function readImmediateFunction(node) {
 /**
  * Reports the first counted reference to each name that no declaration binds and the runtime does not
  * define. The operand of typeof does not throw, so it does not count. A name the script writes as a property
- * of globalThis is defined in the code that runs after such a write, so a reference there does not count,
- * and neither does a reference inside a function that is not called where it is written, an async or generator
- * function, or an instance field initializer, which may run after it.
+ * of globalThis is taken as defined in the code below such a write in the text, or in the body of a for-in or
+ * for-of loop that writes the name as its target, so a reference there does not count, even where a loop runs it
+ * first. Neither does a reference that may run after the write. Such a reference sits inside a function that is not
+ * called where it is written, an async or generator function, or an instance field initializer, or in the repeated
+ * parts of a loop around the write, which a later round runs again. A reference that only the loop would exempt
+ * counts when its branch of the loop holds the write, since the first round to reach the write then runs the
+ * reference while the name may have no value.
  * @param {SyntaxNode[]} freeReferences In source order.
- * @param {{ typeofOperands: Set<SyntaxNode>, assignedNodes: Set<SyntaxNode>, deferredNodes: Set<SyntaxNode>, globalThisDefinedRanges: Map<string, DefinedRange[]> }} referenceFacts
- *   `globalThisDefinedRanges` maps each name to the range after each write to it as a property of globalThis.
+ * @param {{ typeofOperands: Set<SyntaxNode>, assignedNodes: Set<SyntaxNode>, deferredNodes: Set<SyntaxNode>, loopPlaces: Map<SyntaxNode, LoopPlace>, globalThisDefinedRanges: Map<string, DefinedRange[]> }} referenceFacts
+ *   `globalThisDefinedRanges` maps each name to the ranges of code that may run after a write to it as a property
+ *   of globalThis.
  *   `deferredNodes` holds each identifier inside a function that is not called where it is written, an async or
  *   generator function, or an instance field initializer.
+ *   `loopPlaces` maps each node in the repeated parts of a loop to its place in the loop.
  * @param {AddFinding} addFinding
  */
 function checkUndefinedNames(freeReferences, referenceFacts, addFinding) {
   const reportedNames = new Set();
   const isDefinedThroughGlobalThis = (identifier) => {
     const definedRanges = referenceFacts.globalThisDefinedRanges.get(identifier.name);
-    const isInDefinedRange = (range) => identifier.start >= range.start && identifier.end <= range.end;
+    const isReachedFirst = ({ laterRoundBranch }) => laterRoundBranch !== null && isWithinBranch(laterRoundBranch, referenceFacts.loopPlaces.get(identifier).branch);
+    const isInDefinedRange = (range) => identifier.start >= range.start && identifier.end <= range.end && !isReachedFirst(range);
     return definedRanges !== undefined && (referenceFacts.deferredNodes.has(identifier) || definedRanges.some(isInDefinedRange));
   };
   const isCounted = (identifier) => !RUNTIME_GLOBALS.has(identifier.name) && !referenceFacts.typeofOperands.has(identifier) && !isDefinedThroughGlobalThis(identifier);
@@ -611,21 +628,30 @@ function formatUndefinedNameMessage(name, verb) {
 }
 
 /**
- * Reads the targets that a node writes, and creates when they are missing, with the range of code in which
- * each one holds a value. A for-in or for-of loop writes its target before each run of its body and never
- * when it visits nothing, so its range is its body.
+ * Reads the targets that a node writes, and creates when they are missing, with the ranges of code in which
+ * each one may hold a value: the code below the write in the text, and each repeated part of the outermost loop
+ * around it, since a later round runs the code above the write after it. A for-in or for-of loop writes its target
+ * before each run of its body and never when it visits nothing, so its body takes the place of the code below the
+ * write.
  * @param {SyntaxNode} node
- * @returns {{ targets: SyntaxNode[], definedRange: DefinedRange }}
+ * @param {LoopPlace | null} loopPlace Null for a node that no loop repeats.
+ * @returns {{ targets: SyntaxNode[], definedRanges: DefinedRange[] }}
  */
-function readDefiningWrite(node) {
+function readDefiningWrite(node, loopPlace) {
   const isLoop = node.type === 'ForInStatement' || node.type === 'ForOfStatement';
-  const afterNode = { start: node.end, end: Infinity };
+  let targets = [];
+  let firstRange = { start: node.end, end: Infinity };
+  let laterRanges = [];
 
-  if (node.type === 'AssignmentExpression' && node.operator === '=') return { targets: listPatternTargets(node.left), definedRange: afterNode };
-  if (node.type === 'AssignmentExpression' && node.operator !== NON_DEFINING_ASSIGNMENT) return { targets: [node.left], definedRange: afterNode };
-  if (node.type === 'UpdateExpression') return { targets: [node.argument], definedRange: afterNode };
-  if (isLoop && node.left.type !== 'VariableDeclaration') return { targets: listPatternTargets(node.left), definedRange: { start: node.body.start, end: node.body.end } };
-  return { targets: [], definedRange: afterNode };
+  if (node.type === 'AssignmentExpression' && node.operator === '=') targets = listPatternTargets(node.left);
+  else if (node.type === 'AssignmentExpression' && node.operator !== NON_DEFINING_ASSIGNMENT) targets = [node.left];
+  else if (node.type === 'UpdateExpression') targets = [node.argument];
+  else if (isLoop && node.left.type !== 'VariableDeclaration') targets = listPatternTargets(node.left);
+
+  if (targets.length === 0) return { targets, definedRanges: [] };
+  if (isLoop) firstRange = { start: node.body.start, end: node.body.end };
+  if (loopPlace !== null) laterRanges = loopPlace.repeatedParts.map(({ start, end }) => ({ start, end, laterRoundBranch: loopPlace.branch }));
+  return { targets, definedRanges: [{ ...firstRange, laterRoundBranch: null }, ...laterRanges] };
 }
 
 /**

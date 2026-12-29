@@ -38,7 +38,21 @@ import { checkScriptFile } from './validate.js';
 export async function map(options = /** @type {MapOptions} */ ({})) {
   const { script, scenarios } = readScenariosOptions(options, 'map()');
   const fileScenarios = await loadScenarios(scenarios);
-  const { scriptPath, text, findings } = await checkScriptFile(script);
+
+  return mapCheckedScript(script, await checkScriptFile(script), fileScenarios, scenarios);
+}
+
+/**
+ * Maps as map() does and reads no file, so that `dwfb map` gives the flow map, its title and the findings of a
+ * refused script from one text of the script.
+ * @param {string} script The path of the script as the user gave it.
+ * @param {import('./validate.js').CheckedScript} checkedScript
+ * @param {import('./check-scenarios.js').FileScenario[]} fileScenarios
+ * @param {string} scenarios The scenarios file, as a message names it.
+ * @returns {Promise<MapResult>}
+ */
+export async function mapCheckedScript(script, checkedScript, fileScenarios, scenarios) {
+  const { scriptPath, text, findings } = checkedScript;
   // A refused script does not run, so each of its scenarios is unmapped and no reader needs its tree.
   const scriptShape = findings.length === 0 ? readScriptShape(/** @type {string} */ (text)) : { roles: [], throwSites: [], phases: [] };
   const simulations = [];
@@ -46,7 +60,7 @@ export async function map(options = /** @type {MapOptions} */ ({})) {
   for (const fileScenario of fileScenarios) {
     const { name, when, endState } = fileScenario;
 
-    simulations.push({ name, when, endState, trace: await simulateFileScenario(script, fileScenario, scenarios) });
+    simulations.push({ name, when, endState, trace: await simulateFileScenario(script, checkedScript, fileScenario, scenarios) });
   }
   const { graph, unmapped } = buildFlowGraph({ ...scriptShape, runs: simulations });
 

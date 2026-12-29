@@ -155,8 +155,9 @@ const LABEL_FIX = 'so start the label with a role';
  * Folds the traces of the scenarios of one script into one graph, and reads no disk and prints nothing.
  * A scenario whose simulation stopped or whose script was refused, a call whose label starts with no role,
  * a return with no end state, a returned status that differs from the scenario's endState, a thrown error whose
- * newest frame is no throw site or that has no frame, and a call that a context made after it started a group and
- * before the last call made in that group or in a group nested in it, each make the scenario unmapped.
+ * newest frame is no throw site or that has no frame, a call that a context made after it started a group and
+ * before the last call made in that group or in a group nested in it, and a group that a context started after the
+ * last call made in another of its groups while a third one ran beside both, each make the scenario unmapped.
  * @param {object} input
  * @param {string[]} input.roles As readRoles gives them.
  * @param {ThrowSite[]} input.throwSites As readThrowSites gives them.
@@ -204,7 +205,7 @@ function readSimulationPath(simulation, roles, throwSites) {
 
   if ('reason' in end) return end;
   const contexts = indexContexts(steps, trace.groups);
-  const overlap = findOverlap(steps, contexts);
+  const overlap = findOverlap(steps, contexts) ?? findSequenceBesideGroup(contexts);
   if (overlap !== null) return { reason: overlap };
   return { simulation, steps, top: cutContext(contexts, TOP_CONTEXT_KEY, false), end };
 }
@@ -382,6 +383,31 @@ function findOverlap(steps, { members, lastCalls, groups }) {
 }
 
 /**
+ * A segment of groups holds no order between its lanes, so it cannot hold two groups that ran one after the other.
+ * The trace does not record when a group settled, so a group counts as over after its last call.
+ * @param {ContextIndex} contexts
+ * @returns {string | null} The reason for the first group that a context started after the last call made in an earlier
+ *   group of the context, while a third group of the context ran beside both, or null for none.
+ */
+function findSequenceBesideGroup({ members, lastCalls, groups }) {
+  const readLastCall = (groupIndex) => /** @type {number} */ (lastCalls.get(groupIndex));
+
+  for (const { groups: ownGroups } of members.values()) {
+    for (const [position, laterGroup] of ownGroups.entries()) {
+      const { beforeCall, parent } = groups[laterGroup];
+      const startedGroups = ownGroups.slice(0, position);
+      // Groups start in index order, so the first one still running overlaps each group that a later one overlaps.
+      const besideGroup = startedGroups.find((groupIndex) => readLastCall(groupIndex) >= beforeCall);
+      const earlierGroup = besideGroup === undefined ? undefined : startedGroups.find((groupIndex) => readLastCall(groupIndex) < beforeCall && readLastCall(groupIndex) >= groups[besideGroup].beforeCall);
+
+      if (earlierGroup === undefined) continue;
+      return `${formatContextName(parent)} started group ${laterGroup} after the last call made in group ${earlierGroup}, while group ${besideGroup} ran beside both, so the flow map cannot place them`;
+    }
+  }
+  return null;
+}
+
+/**
  * @param {Readonly<GroupStamp> | null} stamp A call's group.
  * @param {number} groupIndex
  * @param {Group[]} groups
@@ -407,6 +433,8 @@ function formatContextName(stamp) {
  * beforeCall and two groups of one beforeCall go by index, and cuts them into segments. findOverlap leaves no
  * scenario in which a call and a group tie, since that call falls before the group's last call. A group joins the group
  * segment before it when its beforeCall is at most the index of the last call made in a group of that segment.
+ * findSequenceBesideGroup leaves no scenario in which one of two groups of a segment starts after the last call of
+ * the other.
  * @param {ContextIndex} contexts
  * @param {string} contextKey
  * @param {boolean} isLane

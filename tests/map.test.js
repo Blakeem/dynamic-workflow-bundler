@@ -8,6 +8,7 @@ import { map, simulate } from 'dynamic-workflow-bundler';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { formatSimulationEnd } from '../src/format-simulation-end.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
+import { formatSavingScenarios } from './support/format-saving-scenarios.js';
 
 const ORACLE_FOLDER = fileURLToPath(new URL('./fixtures/flow-map/', import.meta.url));
 const REFERENCE_SOURCES = { derived: 'returned', declared: 'scenario' };
@@ -313,6 +314,31 @@ describe('map', () => {
     });
   });
 
+  it('leaves unmapped a sequence of groups beside a longer group, and maps the sequence alone or in a lane of its own', async () => {
+    const watch = "async () => { for (let i = 0; i < 6; i += 1) await agent('w', { label: 'watch' }); }";
+    const sequence = "async () => { for (let i = 0; i < 3; i += 1) { await parallel([() => agent('r', { label: 'review' })]); await parallel([() => agent('f', { label: 'fix' })]); } }";
+    const ending = "await agent('p', { label: 'report' });\nreturn { status: 'done' };\n";
+    const side = await writeFiles('side', `await Promise.all([parallel([${watch}]), (${sequence})()]);\n${ending}`, ANSWER_ALL_SCENARIOS);
+    const alone = await writeFiles('alone', `await (${sequence})();\n${ending}`, ANSWER_ALL_SCENARIOS);
+    const inLanes = await writeFiles('in-lanes', `await parallel([${watch}, ${sequence}]);\n${ending}`, ANSWER_ALL_SCENARIOS);
+    const inLanesGraph = (await map(inLanes)).graph;
+
+    assert.deepEqual((await map(side)).unmapped, [
+      { scenario: 'a', reason: 'the top level started group 2 after the last call made in group 1, while group 0 ran beside both, so the flow map cannot place them' },
+    ]);
+    assert.deepEqual((await map(alone)).graph, {
+      nodes: [createAgentNode('a1', 'review', 1), createAgentNode('a2', 'fix', 1), createAgentNode('a3', 'report', 1), DONE_NODE],
+      edges: [createEdge('S0', 'a1'), createEdge('a1', 'a2'), { ...createEdge('a2', 'a1'), back: true, repeat: 2 }, createEdge('a2', 'a3'), createEdge('a3', 't1')],
+      phases: [],
+      loops: [{ from: 'a2', to: 'a1', whens: ['a'], repeat: 2 }],
+    });
+    assert.deepEqual(inLanesGraph?.nodes.slice(0, 4), [createAgentNode('a1', 'watch', 1), createAgentNode('a2', 'review', 1), createAgentNode('a3', 'fix', 1), createAgentNode('a4', 'report', 1)]);
+    assert.deepEqual(inLanesGraph?.loops, [
+      { from: 'a1', to: 'a1', whens: ['a'], repeat: 6 },
+      { from: 'a3', to: 'a2', whens: ['a'], repeat: 2 },
+    ]);
+  });
+
   it('leaves unmapped a context that makes a call of its own before the last call made in a group it started or in a group nested in it', async () => {
     const unawaited = await writeFiles(
       'unawaited',
@@ -356,6 +382,13 @@ describe('map', () => {
         { scenario: 'b', reason: 'refused' },
       ],
     });
+  });
+
+  it('runs every scenario against the text it read first when the script is saved during the first simulation', async () => {
+    const { graph, unmapped } = await map(await writeFiles('saved', "await agent('Run.', { label: 'work' });\nreturn { status: 'done' };\n", formatSavingScenarios('saved')));
+
+    assert.deepEqual(unmapped, []);
+    assert.deepEqual(graph?.nodes.map(({ label }) => label), ['work', 'done']);
   });
 
   it('rejects options of another shape', async () => {

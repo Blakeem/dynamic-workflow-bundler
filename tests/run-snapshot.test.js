@@ -8,6 +8,7 @@ import { snapshot as snapshotLibrary } from '../src/snapshot.js';
 import { DOC_FILE_PATTERN } from './support/doc-example-files.js';
 import { OLD_FLOW_MAP, OLD_PROMPT_SNAPSHOT, QUOTING_NOTES } from './support/existing-file-texts.js';
 import { FIXTURES } from './support/fixture-paths.js';
+import { formatSavingScenarios } from './support/format-saving-scenarios.js';
 import { runCommand } from './support/run-command.js';
 import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { BREAKS_STOP, writeBreaksFiles } from './support/write-breaks-files.js';
@@ -63,6 +64,18 @@ describe('dwfb snapshot', () => {
     const { variants } = await snapshotLibrary({ script: join(folder, 'flow.js'), scenarios: join(folder, 'flow.scenarios.js') });
     return formatPromptSnapshot('flow', /** @type {import('../src/snapshot.js').PromptVariant[]} */ (variants));
   }
+
+  it('gives the title and the prompts of the text it read first when the script is saved during a simulation', async () => {
+    const folder = await writeSnapshotFolder();
+    await writeFile(join(folder, 'saving.scenarios.js'), formatSavingScenarios('flow'));
+
+    const { status, stdout, stderr } = runCommand(['snapshot', 'flow.js', '--scenarios', 'saving.scenarios.js'], folder);
+
+    assert.match(await readFile(join(folder, 'flow.js'), 'utf8'), /name: 'later'/);
+    assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
+    assert.match(stdout, /^# flow prompt snapshot\n/);
+    assert.doesNotMatch(stdout, /audit/i);
+  });
 
   it('prints the prompt snapshot of a script and the scenarios file --scenarios names, and writes no file', async () => {
     const folder = await writeSnapshotFolder();

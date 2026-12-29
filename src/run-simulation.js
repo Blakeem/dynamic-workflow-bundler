@@ -417,8 +417,11 @@ function createSimulation(answerCall, answerChildCall) {
     isStopped: false,
     callCount: 0,
     childCallCount: 0,
-    /** @type {ChildRealm | null} Made at the first child call, so a simulation with none makes no context for it. */
-    childRealm: null,
+    /**
+     * @type {ValueRealm | null} Made at the first child call or the first error of a runtime function, so a
+     *   simulation with neither makes no context for it.
+     */
+    valueRealm: null,
     time: 0,
     nextTimerId: 1,
     /** @type {Map<number, TimerEntry>} */
@@ -473,7 +476,9 @@ function createSimulation(answerCall, answerChildCall) {
     },
     runInGroup: (group, item, stage, run) => groupStore.run(Object.freeze({ group, item, stage }), run),
     createRuntimeError: (name, message) => {
-      const error = Object.assign(Object.create(null), { name, message });
+      const valueRealm = simulation.valueRealm ??= createValueRealm();
+      // On Claude Code 2.1.332 such an error has no constructor (tests/fixtures/runtime/runtime-probe.measured.json).
+      const error = Object.setPrototypeOf(valueRealm.createError(name, message), null);
 
       simulation.runtimeErrors.add(error);
       return error;
@@ -576,7 +581,7 @@ function answerAgentCall(simulation, answerCall, callArguments, resolve, reject)
  */
 function settleChildCall(simulation, answerChildCall, childCall, resolve, reject) {
   let outcome = null;
-  let childRealm = null;
+  let valueRealm = null;
   let childError = null;
   let value;
 
@@ -589,42 +594,45 @@ function settleChildCall(simulation, answerChildCall, childCall, resolve, reject
     rejectCall(simulation, error, reject);
     return;
   }
-  childRealm = simulation.childRealm ??= createChildRealm();
+  valueRealm = simulation.valueRealm ??= createValueRealm();
   if (outcome.kind === 'returned') {
-    value = Object.hasOwn(outcome, 'value') ? childRealm.parseJson(JSON.stringify(outcome.value)) : undefined;
+    value = Object.hasOwn(outcome, 'value') ? valueRealm.parseJson(JSON.stringify(outcome.value)) : undefined;
     addReadyAnswer(simulation, () => resolve(value));
     return;
   }
-  childError = childRealm.createError(outcome.name, outcome.message);
+  childError = valueRealm.createError(outcome.name, outcome.message);
   // Not measured: a script that throws this error again ends with its name, as for an error a runtime function throws.
   simulation.runtimeErrors.add(childError);
   addReadyAnswer(simulation, () => reject(childError));
 }
 
 /**
- * @typedef {object} ChildRealm The maker of the values a child call settles with, each a function of a realm
- *   other than the script's.
+ * @typedef {object} ValueRealm The maker of the values a child call settles with and of the errors a runtime
+ *   function throws, each a function of a realm other than the script's.
  * @property {(text: string) => unknown} parseJson
  * @property {(name: string, message: string) => object} createError
  */
 
-/** @returns {ChildRealm} */
-function createChildRealm() {
+/** @returns {ValueRealm} */
+function createValueRealm() {
   const context = createContext(Object.create(null), CONTEXT_OPTIONS);
 
-  return runInContext(`(${createChildValueMaker})`, context)();
+  return runInContext(`(${createValueMaker})`, context)();
 }
 
 /**
- * Gives the maker of the values that a child call settles with. On Claude Code 2.1.332 the value a child
- * returned reaches the script as a copy of another realm than the script's, and the error a child threw as an
- * object whose own keys are name, message, stack and toString, which is no instance of the script's Error
- * (tests/fixtures/runtime/child-probe/child-probes.measured.json). The simulation compiles this function in a
- * context of its own, whose Function refuses code from strings, so it reads no name of this module.
- * Not measured: the text of `stack` and what `toString` gives, which here are the error's name and message.
- * @returns {ChildRealm}
+ * Gives the maker of the values that a child call settles with and of the errors that a runtime function throws.
+ * On Claude Code 2.1.332 the value a child returned reaches the script as a copy of another realm than the
+ * script's, and the error a child threw as an object whose own keys are name, message, stack and toString, which
+ * is no instance of the script's Error (tests/fixtures/runtime/child-probe/child-probes.measured.json). An error
+ * that agent() throws has the same four own keys, as the fact `agent after child` of that file measures.
+ * The simulation compiles this function in a context of its own, whose Function refuses code from strings, so it
+ * reads no name of this module.
+ * Not measured: the text of `stack` and what `toString` gives, which here are the error's name and message, and
+ * the own keys of an error that parallel(), pipeline() or workflow() throws for an argument it cannot take.
+ * @returns {ValueRealm}
  */
-function createChildValueMaker() {
+function createValueMaker() {
   'use strict';
   const parseJson = JSON.parse;
 
@@ -887,10 +895,10 @@ function convertThrown(thrown, runtimeErrors) {
  * @param {FrameSource} frameSource
  * @returns {Frame[]} Newest first. A call site outside the script's text after its meta statement, such as
  *   the place that invokes the wrapping function, gives no frame. [] for a value that is not an object, an error
- *   a runtime function throws, which has no stack, an error of the host realm, a stack read before or whose read
- *   throws, an Error whose prepareStackTrace cannot be set, such as a frozen one, a script that set
- *   Error.stackTraceLimit to 0, a global object that refuses the read's name, and a read that runs past the
- *   time limit.
+ *   a runtime function throws or a child threw, whose `stack` is a text with no call site, an error of the host
+ *   realm, a stack read before or whose read throws, an Error whose prepareStackTrace cannot be set, such as a
+ *   frozen one, a script that set Error.stackTraceLimit to 0, a global object that refuses the read's name, and a
+ *   read that runs past the time limit.
  */
 function readFrames(thrown, frameSource) {
   const { text, metaEnd } = frameSource;

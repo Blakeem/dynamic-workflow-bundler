@@ -5,6 +5,7 @@ import { after, describe, it } from 'node:test';
 import { listMissingGlobalNames } from '../src/run-simulation.js';
 import { DOC_FILE_PATTERN, SIMULATE_DOC, SIMULATE_DOC_FILES } from './support/doc-example-files.js';
 import { FIXTURES } from './support/fixture-paths.js';
+import { formatSavingScenarios } from './support/format-saving-scenarios.js';
 import { runCommand } from './support/run-command.js';
 import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { BREAKS_STOP, writeBreaksFiles } from './support/write-breaks-files.js';
@@ -224,10 +225,32 @@ describe('dwfb simulate', () => {
     });
   });
 
+  it('runs every scenario against the text it read first when the script is saved during the first simulation', async () => {
+    const folder = await writeSimulateFolder();
+    await writeFile(join(folder, 'saved.js'), `${META}await agent('Run.', { label: 'work' });\nreturn { status: 'done' };\n`);
+    await writeFile(join(folder, 'saved.scenarios.js'), formatSavingScenarios('saved'));
+
+    const { status, stdout, stderr } = runCommand(['simulate', 'saved.js', '--scenarios', 'saved.scenarios.js', '--json'], folder);
+
+    assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
+    assert.deepEqual(JSON.parse(stdout).simulations.map(({ trace }) => [trace.calls[0].label, trace.end.value.status]), [['work', 'done'], ['work', 'done']]);
+    assert.match(await readFile(join(folder, 'saved.js'), 'utf8'), /'audit'/);
+  });
+
+  it('loads a scenarios file that waits on a timer', async () => {
+    const folder = await writeSimulateFolder();
+    await writeFile(join(folder, 'slow.scenarios.js'), "await new Promise((resolve) => { setTimeout(resolve, 50); });\nexport { default } from './answer.scenarios.js';\n");
+
+    assert.deepEqual(runCommand(['simulate', 'answer.js', '--scenarios', 'slow.scenarios.js'], folder), runCommand(['simulate', 'answer.js', '--scenarios', 'answer.scenarios.js'], folder));
+  });
+
   it('exits 2 and prints no result for each usage error', async () => {
     const folder = await writeSimulateFolder();
     const noScenarioFolder = await makeTemporaryFolder();
     await writeFile(join(folder, 'syntax.scenarios.js'), "export default [{ name: 'a' ,, }];\n");
+    await writeFile(join(folder, 'waits.scenarios.js'), "await new Promise(() => {});\nexport default [{ name: 'a' }];\n");
+    await writeFile(join(folder, 'cycle.scenarios.js'), "const { answers } = await import('./cycle-answers.js');\nexport default answers;\n");
+    await writeFile(join(folder, 'cycle-answers.js'), "import './cycle.scenarios.js';\nexport const answers = [{ name: 'a' }];\n");
     await writeFile(join(folder, 'unknown.scenarios.js'), "export default [{ name: 'a', expects: 'threw' }];\n");
     await writeFile(join(folder, 'twice.scenarios.js'), "export default [{ name: 'a' }, { name: 'a' }];\n");
     await writeFile(join(folder, 'throws.scenarios.js'), "export default [{ name: 'a', respond: () => { throw new Error('No answer written'); } }];\n");
@@ -250,8 +273,11 @@ describe('dwfb simulate', () => {
       [folder, ['simulate', 'answer.js', '--scenarios', 'answer.scenarios.js', '--verbose'], /^dwfb simulate: Unknown option '--verbose'[^]*\n\nUsage: dwfb simulate/],
       [folder, ['simulate', 'answer.js', '--scenarios', 'answer.scenarios.js', '--scenario', ''], /^dwfb simulate: Name the scenario with --scenario <name>\.\n/],
       [folder, ['simulate', 'answer.js', '--scenarios', 'answer.scenarios.js', '--scenario', 'other'], /^dwfb simulate: The scenarios file answer\.scenarios\.js holds no scenario named "other"\.\n$/],
+      [folder, ['simulate', 'missing.js', '--scenarios', 'answer.scenarios.js'], /^dwfb simulate: The script file missing\.js does not exist\.\n$/],
       [folder, ['simulate', 'answer.js', '--scenarios', 'missing.js'], /^dwfb simulate: The scenarios file missing\.js does not exist\.\n$/],
       [folder, ['simulate', 'answer.js', '--scenarios', 'syntax.scenarios.js'], /^dwfb simulate: The scenarios file syntax\.scenarios\.js does not load\. syntax\.scenarios\.js:1:30 Unexpected token\.\n$/],
+      [folder, ['simulate', 'answer.js', '--scenarios', 'waits.scenarios.js'], /^dwfb simulate: The scenarios file waits\.scenarios\.js does not load\. It or a file it imports waits on a promise that nothing settles\.\n$/],
+      [folder, ['simulate', 'answer.js', '--scenarios', 'cycle.scenarios.js', '--json'], /^dwfb simulate: The scenarios file cycle\.scenarios\.js does not load\. It or a file it imports waits on a promise that nothing settles\.\n$/],
       [folder, ['simulate', 'answer.js', '--scenarios', 'unknown.scenarios.js'], /^dwfb simulate: Scenario 1 of the scenarios file unknown\.scenarios\.js has an unknown key expects\.\n$/],
       [folder, ['simulate', 'answer.js', '--scenarios', 'twice.scenarios.js'], /^dwfb simulate: Scenarios 1 and 2 of the scenarios file twice\.scenarios\.js are both named "a"\.\n$/],
       [

@@ -469,6 +469,42 @@ describe('the context', () => {
   });
 });
 
+describe('an error a runtime function throws', () => {
+  // A context that refuses code from strings throws an EvalError, so the script reaches no Function of the host
+  // through toString.
+  const DESCRIBE_ERROR = [
+    'const describeError = async (run) => {',
+    '  try { await run() } catch (error) {',
+    "    let escape = 'none'",
+    "    try { error.toString.constructor('return 1')() } catch (failure) { escape = failure.name }",
+    "    return [String(error), `${error}` === '' + error, Object.keys(error).join(','), typeof error.stack, error.constructor === undefined, escape]",
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+
+  it('converts to text and has the keys measured for an error of agent()', async () => {
+    const childProbes = await readJsonFixture('child-probe/child-probes.measured.json');
+    const measuredKeys = / \| keys ([^ ]*) \|/.exec(childProbes.probes['workflow-probe-2'].facts['agent after child'])?.[1];
+    const { end } = await simulateBody(`${DESCRIBE_ERROR}return [
+      await describeError(() => agent('p', { schema: { type: 'array' } })),
+      await describeError(() => parallel('x')),
+      await describeError(() => pipeline('x')),
+      await describeError(() => workflow(3)),
+    ]`);
+
+    assert.equal(measuredKeys, 'name,message,stack,toString');
+    assert.equal(end.kind, 'returned');
+    assert.match(end.value[0][0], /^TelemetrySafeError: agent\(\{schema\}\) received an unusable JSON Schema/);
+    assert.deepEqual(end.value.slice(1).map(([text]) => text), [
+      'TypeError: parallel() expects an array of functions',
+      'TypeError: pipeline() expects an array as the first argument',
+      'TypeError: workflow() expects a workflow name (string) or {scriptPath: string}',
+    ]);
+    for (const [, ...facts] of end.value) assert.deepEqual(facts, [true, measuredKeys, 'string', true, 'EvalError']);
+  });
+});
+
 describe('time', () => {
   it('runs each timer once no other code can run, by due time and then call order, with no real wait', async () => {
     const body = [

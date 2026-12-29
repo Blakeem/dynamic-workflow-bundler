@@ -155,6 +155,25 @@ describe('dwfb build with a config file', () => {
     assert.deepEqual(await readdir(join(folder, 'dist')), []);
   });
 
+  it('exits 2 and writes nothing when one out is inside another, also through a link', async () => {
+    const folder = await makeTemporaryFolder();
+    await mkdir(join(folder, 'dist'));
+    await symlink(join(folder, 'dist'), join(folder, 'linked'), 'junction');
+    await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+    await writeFile(join(folder, 'a.js'), 'export const meta = { name: "p", description: "d" };\nreturn 1;\n');
+    await writeFile(join(folder, 'b.js'), 'export const meta = { name: "p", description: "d" };\nreturn 2;\n');
+
+    for (const [firstOut, secondOut] of [['dist/a/b.js', 'dist/a'], ['dist/a', 'linked/a/b.js']]) {
+      await writeFile(join(folder, 'dwfb.config.js'), `export default { workflows: [{ entry: 'a.js', out: '${firstOut}' }, { entry: 'b.js', out: '${secondOut}' }] };\n`);
+      assert.deepEqual(runCommand(['build'], folder), {
+        status: 2,
+        stdout: '',
+        stderr: `dwfb build: The out file ${secondOut} of the workflow whose entry is b.js and the out file ${firstOut} of the workflow whose entry is a.js cannot both exist, since the path of one is inside the other.\n`,
+      });
+    }
+    assert.deepEqual(await readdir(join(folder, 'dist')), []);
+  });
+
   it('exits 2 and writes nothing when an out names a scenarios file through a link', async () => {
     const folder = await makeTemporaryFolder();
     const scenarios = "export default [{ name: 'a' }];\n";
@@ -374,6 +393,18 @@ describe('dwfb build with a config file', () => {
       stdout: '',
       stderr: "dwfb build: The config file dwfb.config.js does not load. Cannot find module 'missing.js' imported from dwfb.config.js.\n",
     });
+  });
+
+  it('exits 2 and names a config file whose load waits on a promise that nothing settles', async () => {
+    const folder = await copyProjectFixture();
+    await writeFile(join(folder, 'dwfb.config.js'), "await new Promise(() => {});\nexport default { workflows: [{ entry: 'workflows/review/entry.js', out: 'dist/review.js' }] };\n");
+
+    assert.deepEqual(runCommand(['build'], folder), {
+      status: 2,
+      stdout: '',
+      stderr: 'dwfb build: The config file dwfb.config.js does not load. It or a file it imports waits on a promise that nothing settles.\n',
+    });
+    assert.ok(!(await readdir(folder)).includes('dist'));
   });
 
   it('writes no script when a later workflow has a usage error', async () => {

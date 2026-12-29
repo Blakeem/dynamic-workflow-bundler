@@ -1,12 +1,13 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, parse, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatForwardSlashes } from './display-path.js';
 import { findRealPath, formatSpelledDisplayPath } from './real-path.js';
 
 // Command output holds no absolute path. Node's load errors quote a module path, end the importing file's path
-// after "imported from" at a semicolon or the line's end, and leave other paths bare, which end at a space.
+// after "imported from" at a semicolon or the line's end, and leave other paths bare. A bare path can hold a
+// space, so the pattern matches it up to its first white space and findBarePathToken reads its end from the disk.
 // On Windows a path may open with the \\?\ prefix, such as the package.json path of a module scope error, or
 // with a UNC share, as \\server\share\ or \\?\UNC\server\share\ gives it, and a file URL may name a host.
 const FILE_URL_ROOT = String.raw`file:\/\/[^\/\s'"]*\/`;
@@ -15,8 +16,14 @@ const ABSOLUTE_PATH_PATTERN = new RegExp([
   String.raw`(?<=(?<quote>['"]))(?:${FILE_URL_ROOT}|${DISK_ROOT})[^'"\n]+(?=\k<quote>)`,
   String.raw`(?<= imported from )(?:${FILE_URL_ROOT}|${DISK_ROOT})[^;\n]*`,
   String.raw`${FILE_URL_ROOT}[^\s'"]+`,
-  String.raw`(?<![\w/\\.:])(?:${DISK_ROOT})[^\s'"]+`,
+  String.raw`(?<bare>(?<![\w/\\.:])(?:${DISK_ROOT})[^\s'"]+)`,
 ].join('|'), 'g');
+const BARE_PATH_TEXT_PATTERN = /^[^'"\n]*/;
+// A file name holds at most 255 characters on the supported platforms, and punctuation can follow it. With no limit,
+// a long line of prose after a path costs one disk read per word.
+const BARE_NAME_LENGTH_LIMIT = 300;
+// The running platform's rules, for a path that Node or the user's code wrote: a backslash is a letter of a POSIX name.
+const PATH_SEPARATOR_PATTERN = process.platform === 'win32' ? /[\\/]/g : /\//g;
 const TRAILING_PUNCTUATION_PATTERN = /^(.*?)([.,;:)]*)$/s;
 // Node quotes the pathname of a file URL for an invalid specifier, which on Windows puts a slash before the drive.
 const URL_PATHNAME_DRIVE_PATTERN = /^\/[A-Za-z]:\//;
@@ -31,9 +38,11 @@ const TEXTLESS_THROW_CAUSE = 'Its code threw a value that has no text';
  *   for a value with no text.
  */
 export async function formatErrorCause(error) {
+  // A copy keeps its own lastIndex, so two calls at one time do not move each other's walk.
+  const pathPattern = new RegExp(ABSOLUTE_PATH_PATTERN);
   let message = '';
   let periodlessMessage = '';
-  let displayTokens = [];
+  let position = 0;
   let cause = '';
 
   try {
@@ -44,11 +53,54 @@ export async function formatErrorCause(error) {
   }
   // The period goes before the paths are named, so a path named `.` at the message's end stays.
   periodlessMessage = message.replace(/\.$/, '');
-  displayTokens = await Promise.all(Array.from(periodlessMessage.matchAll(ABSOLUTE_PATH_PATTERN), ([token]) => formatPathToken(token)));
-  // replace visits the matches in the order matchAll gave them.
-  cause = periodlessMessage.replace(ABSOLUTE_PATH_PATTERN, () => displayTokens.shift());
+  for (let match = pathPattern.exec(periodlessMessage); match !== null; match = pathPattern.exec(periodlessMessage)) {
+    const token = match.groups?.bare === undefined ? match[0] : findBarePathToken(periodlessMessage.slice(match.index), match[0]);
+    cause += `${periodlessMessage.slice(position, match.index)}${await formatPathToken(token)}`;
+    position = match.index + token.length;
+    pathPattern.lastIndex = position;
+  }
+  cause += periodlessMessage.slice(position);
 
   return cause.trim() === '' ? TEXTLESS_THROW_CAUSE : cause;
+}
+
+/**
+ * Finds where an unquoted disk path ends, which the message does not mark.
+ * @param {string} message The message from the start of the path on.
+ * @param {string} token The start of the message up to its first white space or quote.
+ * @returns {string} The start of the message that names the longest existing path in the deepest existing folder,
+ *   with any punctuation that follows it. When that folder holds no such path, the start up to the first white
+ *   space after the folder, and when that folder is the root the token.
+ */
+function findBarePathToken(message, token) {
+  const [text] = /** @type {RegExpExecArray} */ (BARE_PATH_TEXT_PATTERN.exec(message));
+  const file = readDiskPath(text);
+  const { root } = parse(file);
+  let folder = root;
+  let nameText = '';
+  let nameLength = -1;
+  let ends = [];
+  let end = undefined;
+
+  // Windows reads prose after `//` as the name of a network share, which a disk read would look up.
+  if (/\s/.test(root)) return token;
+
+  // The folder comes before the name, since for a missing file in `my dir` the longest existing start can be a
+  // sibling `my`.
+  for (const { index } of file.slice(root.length).matchAll(PATH_SEPARATOR_PATTERN)) {
+    const parentFolder = file.slice(0, root.length + index + 1);
+    if (!isFolder(parentFolder)) break;
+    folder = parentFolder;
+  }
+
+  nameText = file.slice(folder.length);
+  // No existing path reaches past the next separator, since the folder is the deepest one.
+  nameLength = Math.min(nameText.split(PATH_SEPARATOR_PATTERN, 1)[0].length, BARE_NAME_LENGTH_LIMIT);
+  ends = Array.from(nameText.matchAll(/\s+|$/g), ({ index }) => index);
+  end = ends.findLast((nameEnd) => nameEnd <= nameLength && existsSync(splitPunctuation(`${folder}${nameText.slice(0, nameEnd)}`).pathText));
+
+  if (end === undefined && folder === root) return token;
+  return text.slice(0, text.length - nameText.length + (end ?? ends[0]));
 }
 
 /**
@@ -59,7 +111,7 @@ export async function formatErrorCause(error) {
  *   message names real paths, else the path as formatSpelledDisplayPath gives it, with the punctuation kept.
  */
 async function formatPathToken(token) {
-  const [, pathText, punctuation] = /** @type {RegExpExecArray} */ (TRAILING_PUNCTUATION_PATTERN.exec(token));
+  const { pathText, punctuation } = splitPunctuation(token);
   let file = pathText;
   let realFile = '';
   let realRelativePath = '';
@@ -71,9 +123,7 @@ async function formatPathToken(token) {
       return token;
     }
   }
-  if (process.platform === 'win32' && URL_PATHNAME_DRIVE_PATTERN.test(pathText)) file = pathText.slice(1);
-  if (file.startsWith(WINDOWS_LONG_UNC_PREFIX)) file = `${UNC_PREFIX}${file.slice(WINDOWS_LONG_UNC_PREFIX.length)}`;
-  if (file.startsWith(WINDOWS_LONG_PATH_PREFIX)) file = file.slice(WINDOWS_LONG_PATH_PREFIX.length);
+  file = readDiskPath(file);
   if (!isPathOnDisk(file)) return token;
   try {
     // The last name resolves too, since a thrown message can name a link, such as the working directory's spelling.
@@ -88,6 +138,39 @@ async function formatPathToken(token) {
   if (isAbsolute(realRelativePath)) return `${await formatSpelledDisplayPath(file)}${punctuation}`;
 
   return `${formatForwardSlashes(realRelativePath) || '.'}${punctuation}`;
+}
+
+/**
+ * @param {string} token
+ * @returns {{ pathText: string, punctuation: string }}
+ */
+function splitPunctuation(token) {
+  const [, pathText, punctuation] = /** @type {RegExpExecArray} */ (TRAILING_PUNCTUATION_PATTERN.exec(token));
+  return { pathText, punctuation };
+}
+
+/**
+ * @param {string} pathText A path as a message names it, or text that starts with one.
+ * @returns {string} The text with no Windows long path prefix, and with no slash before a drive on Windows. Only
+ *   its start changes.
+ */
+function readDiskPath(pathText) {
+  if (process.platform === 'win32' && URL_PATHNAME_DRIVE_PATTERN.test(pathText)) return pathText.slice(1);
+  if (pathText.startsWith(WINDOWS_LONG_UNC_PREFIX)) return `${UNC_PREFIX}${pathText.slice(WINDOWS_LONG_UNC_PREFIX.length)}`;
+  if (pathText.startsWith(WINDOWS_LONG_PATH_PREFIX)) return pathText.slice(WINDOWS_LONG_PATH_PREFIX.length);
+  return pathText;
+}
+
+/**
+ * @param {string} path
+ * @returns {boolean} False also for a path that cannot be read.
+ */
+function isFolder(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**

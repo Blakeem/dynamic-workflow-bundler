@@ -6,10 +6,11 @@ import { formatBuildCommand } from '../src/build-command.js';
 import { checkExistingScript } from '../src/check-existing-script.js';
 import { formatDisplayPath } from '../src/display-path.js';
 import { findConfigWorkflows } from '../src/find-config-workflows.js';
+import { findNestedFile } from '../src/find-nested-file.js';
 import { findSameFile } from '../src/find-same-file.js';
 import { formatBuildJson } from '../src/format-build-json.js';
 import { formatBuildText } from '../src/format-build-text.js';
-import { formatCaseNote, formatConfigFileConflict } from '../src/format-path-conflict.js';
+import { formatCaseNote, formatConfigFileConflict, formatNestedFileConflict } from '../src/format-path-conflict.js';
 import { CONFIG_FILES_TEXT, loadCommandConfig } from '../src/load-config.js';
 import { findRealPath, formatRealDisplayPath } from '../src/real-path.js';
 import { UsageError } from '../src/usage-error.js';
@@ -145,9 +146,9 @@ async function findWorkflows(entry, out, configPath) {
 /**
  * build() refuses an `out` that is a source of its own workflow. This extends the refusal to the sources of
  * every workflow the command builds, since the command writes each script after every workflow builds. It
- * also refuses two workflows whose `out` paths name one file through a link, and an `out` that names the
- * scenarios file of a workflow the command builds or the config file the command read through a link, which
- * checkConfig cannot see.
+ * also refuses two workflows whose `out` paths name one file through a link or of which one is inside the other,
+ * and an `out` that names the scenarios file of a workflow the command builds or the config file the command read
+ * through a link. checkConfig refuses none of these.
  * @param {{ workflow: { entry: string, out: string, scenarios?: string | null }, result: import('../src/build.js').BuildResult }[]} builtWorkflows
  * @param {string | null} configFile The config file the command read, or null when it read none.
  */
@@ -186,6 +187,12 @@ async function checkOutFiles(builtWorkflows, configFile) {
     if (sameOutFile !== undefined) {
       const outWorkflow = sameOutFile.workflow;
       throw new UsageError(`${outLabel} names the same file as the out file ${formatDisplayPath(outWorkflow.out)} of the workflow whose entry is ${formatDisplayPath(outWorkflow.entry)}${formatCaseNote(sameOutFile.file, outFile)}`);
+    }
+    // build() checks each out path before the first write, so it cannot see a script that this command will write.
+    const nestedOutFile = findNestedFile(outFiles, outFile);
+    if (nestedOutFile !== undefined) {
+      const outWorkflow = nestedOutFile.workflow;
+      throw new UsageError(formatNestedFileConflict(outLabel, `the out file ${formatDisplayPath(outWorkflow.out)} of the workflow whose entry is ${formatDisplayPath(outWorkflow.entry)}`, outFile, nestedOutFile.file));
     }
     outFiles.push({ file: outFile, workflow });
   }

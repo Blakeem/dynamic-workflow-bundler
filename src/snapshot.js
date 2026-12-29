@@ -47,12 +47,28 @@ const SNAPSHOT_EXTRA_KEYS = Object.freeze(['promptBudgets']);
 export async function snapshot(options = /** @type {SnapshotOptions} */ ({})) {
   const { script, scenarios, promptBudgets } = readOptions(options);
   const fileScenarios = await loadScenarios(scenarios);
-  const { scriptPath, text, findings } = await checkScriptFile(script);
+
+  return snapshotCheckedScript(script, await checkScriptFile(script), fileScenarios, scenarios, promptBudgets);
+}
+
+/**
+ * Reads the prompts as snapshot() does and reads no file, so that `dwfb snapshot` gives the prompt snapshot, its
+ * title and the findings of a refused script from one text of the script.
+ * @param {string} script The path of the script as the user gave it.
+ * @param {import('./validate.js').CheckedScript} checkedScript
+ * @param {import('./check-scenarios.js').FileScenario[]} fileScenarios
+ * @param {string} scenarios The scenarios file, as a message names it.
+ * @param {Record<string, number> | null} promptBudgets Prompt budgets that checkPromptBudgets accepts, or null for
+ *   none.
+ * @returns {Promise<SnapshotResult>}
+ */
+export async function snapshotCheckedScript(script, checkedScript, fileScenarios, scenarios, promptBudgets) {
+  const { scriptPath, text, findings } = checkedScript;
   // A refused script does not run, so each of its scenarios is unread and no reader needs its tree.
   const roles = findings.length === 0 ? readRoles(parseSource(/** @type {string} */ (text), PARSE_OPTIONS)) : [];
   const runs = [];
 
-  for (const fileScenario of fileScenarios) runs.push({ name: fileScenario.name, trace: await simulateFileScenario(script, fileScenario, scenarios) });
+  for (const fileScenario of fileScenarios) runs.push({ name: fileScenario.name, trace: await simulateFileScenario(script, checkedScript, fileScenario, scenarios) });
   const promptSnapshot = buildPromptSnapshot({ roles, runs, promptBudgets });
   const ok = promptSnapshot.unread.length === 0 && promptSnapshot.callCount > 0 && promptSnapshot.promptBudgetProblems.length === 0;
 

@@ -4,6 +4,7 @@ import { formatSimulateJson } from '../src/format-simulate-json.js';
 import { formatSimulateText } from '../src/format-simulate-text.js';
 import { CONFIG_FILES_TEXT } from '../src/load-config.js';
 import { selectScenarios } from '../src/select-scenarios.js';
+import { checkScriptFile } from '../src/validate.js';
 import { findConfigTargets } from './find-config-targets.js';
 import { findScriptTarget } from './find-script-target.js';
 import { findScriptUsageProblem } from './find-script-usage-problem.js';
@@ -63,7 +64,8 @@ export async function runSimulate(args) {
     targets = script === undefined ? await findConfigTargets(values.config) : [await findScriptTarget(script, values.scenarios, values.config)];
     for (const target of targets) {
       const fileScenarios = selectScenarios(await loadTargetScenarios(target), values.scenario, target.scenariosFile);
-      for (const fileScenario of fileScenarios) simulations.push(await simulateScenario(target.script, fileScenario, target.scenariosFile));
+      const checkedScript = await checkScriptFile(target.script);
+      for (const fileScenario of fileScenarios) simulations.push(await simulateScenario(target.script, checkedScript, fileScenario, target.scenariosFile));
     }
   } catch (error) {
     return printCommandFailure('dwfb simulate', error);

@@ -375,13 +375,22 @@ describe('buildFlowGraph', () => {
     assert.deepEqual(listEdges(after), ['S0 -> a1 0', 'a1 -> a2 0', 'a2 -> t1 0']);
   });
 
-  it('adds a group to a segment of groups when it ran at the same time as any group of the segment', () => {
+  it('leaves unmapped a group that a context started after the last call of another of its groups while a third ran beside both', () => {
     // Group 2 starts after the last call of group 1 and before the last call of group 0.
     const calls = [{ label: 'work:a', group: [0, 0] }, { label: 'scan', group: [1, 0] }, { label: 'probe', group: [2, 0] }, { label: 'work:b', group: [0, 1] }, 'report'];
-    const graph = buildGraph([createSimulation('a', calls, DONE, { beforeCalls: [0, 1, 2] })], { roles: ['work', 'scan', 'probe', 'report'] });
+    const roles = ['work', 'scan', 'probe', 'report'];
+    const together = buildGraph([createSimulation('a', calls, DONE, { beforeCalls: [0, 0, 0] })], { roles });
+    // A lane of group 0 ends group 1 before it starts group 2, so only groups 3 and 4 ran one after the other beside
+    // a third.
+    const laneCalls = [{ label: 'report', group: [1, 0] }, { label: 'work:a', group: [2, 0] }, { label: 'scan', group: [3, 0] }, { label: 'probe', group: [4, 0] }, { label: 'work:b', group: [2, 1] }];
+    const inLane = createSimulation('in lane', laneCalls, DONE, { beforeCalls: [0, 0, 1, 2, 3], parents: [null, [0, 0], [0, 0], [0, 0], [0, 0]] });
 
-    assert.deepEqual(listEdges(graph), ['S0 -> a1 0', 'S0 -> a2 0', 'S0 -> a3 0', 'a1 -> a4 0', 'a2 -> a4 0', 'a3 -> a4 0', 'a4 -> t1 0']);
-    assert.deepEqual(graph.nodes.slice(0, 4).map((node) => node.concurrency), [2, 1, 1, 1]);
+    assert.deepEqual(findUnmapped([createSimulation('a', calls, DONE, { beforeCalls: [0, 1, 2] }), inLane], { roles }), [
+      { scenario: 'a', reason: 'the top level started group 2 after the last call made in group 1, while group 0 ran beside both, so the flow map cannot place them' },
+      { scenario: 'in lane', reason: 'the lane of item 0 of group 0 started group 4 after the last call made in group 3, while group 2 ran beside both, so the flow map cannot place them' },
+    ]);
+    assert.deepEqual(listEdges(together), ['S0 -> a1 0', 'S0 -> a2 0', 'S0 -> a3 0', 'a1 -> a4 0', 'a2 -> a4 0', 'a3 -> a4 0', 'a4 -> t1 0']);
+    assert.deepEqual(together.nodes.slice(0, 4).map((node) => node.concurrency), [2, 1, 1, 1]);
   });
 
   it('counts the calls of a group nested in a group when it adds a later group to their segment', () => {

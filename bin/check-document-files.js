@@ -3,8 +3,9 @@ import { dirname, parse, resolve } from 'node:path';
 import { findBanner } from '../src/banner.js';
 import { checkOutPath } from '../src/check-out-path.js';
 import { formatDisplayPath } from '../src/display-path.js';
+import { findNestedFile } from '../src/find-nested-file.js';
 import { findSameFile } from '../src/find-same-file.js';
-import { formatCaseNote, formatConfigFileConflict } from '../src/format-path-conflict.js';
+import { formatCaseNote, formatConfigFileConflict, formatNestedFileConflict } from '../src/format-path-conflict.js';
 import { hasGeneratedMark } from '../src/generated-mark.js';
 import { loadCommandConfig } from '../src/load-config.js';
 import { loadSources } from '../src/load-sources.js';
@@ -33,8 +34,9 @@ import { readExistingFile } from './write-document.js';
  * another kind of any workflow, a document file of the same kind of another workflow or target, or the config file
  * the command read, by any spelling, such as through a link or in another letter case, since the write would
  * replace that file. checkConfig cannot see a link or a source that an entry reaches. Also throws for a document
- * path that names a folder or is inside a file, and, with no --check, for an existing file that is no document of
- * the kind, so that no document is written before the refusal.
+ * path that names a folder or is inside a file, for one that is inside one of those files or has one inside it when
+ * neither exists yet, and, with no --check, for an existing file that is no document of the kind, so that no
+ * document is written before the refusal.
  * @param {DocumentKind} kind
  * @param {DocumentTarget[]} targets
  * @param {import('./parse-document-args.js').DocumentValues} values The options of the command.
@@ -109,6 +111,9 @@ async function checkTargetFiles(kind, targets, workflows, configFile, isCheck) {
     if (sameConfigFile !== undefined) throw new UsageError(formatConfigFileConflict(`The ${kind.name} file ${file}`, /** @type {string} */ (configFile), formatCaseNote(sameConfigFile.file, documentFile)));
     if (sameFile !== undefined) throw new UsageError(`The ${kind.name} file ${file} names ${sameFile.label}${formatCaseNote(sameFile.file, documentFile)}, which the ${kind.name} would replace`);
     await checkOutPath(resolve(file), `The ${kind.name} path ${file}`);
+    // checkOutPath reads the disk before the first write, so it cannot see a file that an earlier target will write.
+    const nestedFile = findNestedFile(takenFiles, documentFile);
+    if (nestedFile !== undefined) throw new UsageError(formatNestedFileConflict(`The ${kind.name} file ${file}`, nestedFile.label, documentFile, nestedFile.file));
     if (!isCheck) await checkExistingDocument(kind, file);
     takenFiles.push({ file: documentFile, label: `the ${kind.name} file ${file} of the script ${script}` });
   }

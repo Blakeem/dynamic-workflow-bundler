@@ -8,7 +8,8 @@ import { map as mapLibrary } from '../src/map.js';
 import { READ_BYTE_LIMIT } from '../src/read-byte-limit.js';
 import { DOC_FILE_PATTERN, SIMULATE_DOC, SIMULATE_DOC_FILES } from './support/doc-example-files.js';
 import { OLD_FLOW_MAP, OLD_PROMPT_SNAPSHOT, QUOTING_NOTES } from './support/existing-file-texts.js';
-import { runCommand } from './support/run-command.js';
+import { formatSavingScenarios } from './support/format-saving-scenarios.js';
+import { runCommand, runCommandWithClosedPipe } from './support/run-command.js';
 import { makeTemporaryFolder, removeTemporaryFolders } from './support/temporary-folders.js';
 import { BREAKS_STOP, writeBreaksFiles } from './support/write-breaks-files.js';
 import { writeSizedFile } from './support/write-sized-file.js';
@@ -408,6 +409,60 @@ describe('dwfb map', () => {
       assert.deepEqual({ status, stderr, files: JSON.parse(stdout).maps.map(({ file }) => file) }, { status: 0, stderr: '', files: args.length === 2 ? ['maps/gap.flow-map.md', 'maps/flow.flow-map.md'] : ['maps'] }, args.join(' '));
     }
     assert.deepEqual(await readdir(join(folder, 'maps')), ['flow.flow-map.md']);
+  });
+
+  it('refuses two flow map files of which one is inside the other, also through a link, and writes neither', async () => {
+    const folder = await writeMapFolder();
+    await mkdir(join(folder, 'maps'));
+    await symlink(join(folder, 'maps'), join(folder, 'linked'), 'junction');
+    const cases = [
+      ['maps/review', 'maps/review/b.md', ''],
+      ['maps/review/b.md', 'maps/review', ''],
+      ['maps/review', 'linked/Review/b.md', ' where file names ignore letter case'],
+    ];
+
+    for (const [gapMap, flowMap, caseNote] of cases) {
+      await writeFile(join(folder, 'dwfb.config.js'), CONFIG.replace('maps/gap.flow-map.md', gapMap).replace('maps/flow.flow-map.md', flowMap));
+      assert.deepEqual(
+        runCommand(['map'], folder),
+        {
+          status: 2,
+          stdout: '',
+          stderr: `dwfb map: The flow map file ${flowMap} and the flow map file ${gapMap} of the script gap.js cannot both exist, since the path of one is inside the other${caseNote}.\n`,
+        },
+        flowMap,
+      );
+    }
+    assert.deepEqual(await readdir(join(folder, 'maps')), []);
+  });
+
+  it('gives the title and the graph of the text it read first when the script is saved during a simulation', async () => {
+    const folder = await writeMapFolder();
+    await writeFile(join(folder, 'saving.scenarios.js'), formatSavingScenarios('flow'));
+
+    const { status, stdout, stderr } = runCommand(['map', 'flow.js', '--scenarios', 'saving.scenarios.js'], folder);
+
+    assert.match(await readFile(join(folder, 'flow.js'), 'utf8'), /name: 'later'/);
+    assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
+    assert.match(stdout, /^# flow flow map\n[^]*\["work"\]/);
+    assert.doesNotMatch(stdout, /audit/);
+  });
+
+  it('writes every flow map and exits 0 when the reader of stdout closes the pipe', async () => {
+    const folder = await makeTemporaryFolder();
+    const names = ['a', 'b', 'c'];
+    const workflows = names.map((name) => ({ entry: `${name}.entry.js`, out: `${name}.js`, scenarios: 'flow.scenarios.js', map: `maps/${name}.md` }));
+    await writeFile(join(folder, 'package.json'), '{ "type": "module" }\n');
+    await writeFile(join(folder, 'dwfb.config.js'), `export default ${JSON.stringify({ workflows })};\n`);
+    await writeFile(join(folder, 'flow.scenarios.js'), FLOW_SCENARIOS);
+    for (const name of names) await writeFile(join(folder, `${name}.js`), FLOW_SCRIPT);
+
+    assert.deepEqual(await runCommandWithClosedPipe(['map'], folder, 'stdout'), { status: 0, openText: '' });
+    assert.deepEqual((await readdir(join(folder, 'maps'))).sort(), ['a.md', 'b.md', 'c.md']);
+  });
+
+  it('exits 2 for a usage error when the reader of stderr closes the pipe', async () => {
+    assert.deepEqual(await runCommandWithClosedPipe(['map', '--unknown'], await makeTemporaryFolder(), 'stderr'), { status: 2, openText: '' });
   });
 
   it('names each flow map written before a failed write, and exits 2', async (context) => {

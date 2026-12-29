@@ -405,6 +405,7 @@ describe('dwfb inspect', () => {
       [folder, ['inspect', 'events.js'], /^dwfb inspect: No config file dwfb\.config\.js or dwfb\.config\.mjs exists here, so name the scenarios file with --scenarios <file>\.\n$/],
       [configFolder, ['inspect', 'b.js'], /^dwfb inspect: The config file dwfb\.config\.js has no workflow whose out is b\.js, so name the scenarios file with --scenarios <file>\.\n$/],
       [configFolder, ['inspect', 'a.js'], /^dwfb inspect: The workflow whose entry is a\.js has no scenarios, so name the scenarios file with --scenarios <file>\.\n$/],
+      [folder, ['inspect', 'missing.js', '--scenarios', 'answer.scenarios.js'], /^dwfb inspect: The script file missing\.js does not exist\.\n$/],
       [configFolder, ['inspect', 'dist/a.js', '--config', 'missing-out.config.js'], /^dwfb inspect: The out file dist\/a\.js of the workflow whose entry is a\.js does not exist, so run dwfb build a\.js --config missing-out\.config\.js\.\n$/],
       [folder, scenariosArgs, /^dwfb inspect: The scenarios file events\.scenarios\.js holds 2 scenarios, so name one with --scenario <name>: "judged", "no draft"\.\n$/],
       [folder, ['inspect', 'events.js', '--scenarios', 'tab.scenarios.js'], /^dwfb inspect: The scenarios file tab\.scenarios\.js holds 2 scenarios, so name one with --scenario <name>: "a\\u\{0009\}b", "c"\.\n$/],

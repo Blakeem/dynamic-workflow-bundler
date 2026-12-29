@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { simulate, sweep, validate } from 'dynamic-workflow-bundler';
 import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { FIXES } from '../src/finding.js';
@@ -232,14 +234,45 @@ describe('sweep', () => {
     assert.deepEqual([result.ok, result.roles, result.findings, result.unread], [false, null, findings, [{ scenario: 'a', reason: 'refused' }, { scenario: 'b', reason: 'refused' }]]);
   });
 
-  it('gives the contract findings of a script saved broken after the own simulations, and the swept scenario as unread', async () => {
+  it('sweeps the text it read first when the script is saved broken during the own simulations', async () => {
     const scenariosText = "import { writeFileSync } from 'node:fs';\nconst breakScript = () => { writeFileSync(new URL('./refused-later.js', import.meta.url), 'if (\\n'); return 'ok'; };\nexport default [{ name: 'a', respond: { work: breakScript } }];\n";
-    const files = await writeFiles('refused-later', "await agent('Run.', { label: 'work' });\nreturn { status: 'done' };\n", scenariosText);
+    const files = await writeFiles('refused-later', "// @dead-agent-end the worker died\nconst answer = await agent('Run.', { label: 'work' });\nreturn { status: answer === null ? 'the worker died' : 'done' };\n", scenariosText);
     const result = await sweep(files);
-    const { findings } = await validate({ script: files.script });
+    const saved = await validate({ script: files.script });
 
-    assert.notEqual(findings.length, 0);
-    assert.deepEqual([result.ok, result.roles, result.findings, result.unread], [false, null, findings, [{ scenario: 'a', reason: 'refused' }]]);
+    assert.equal(saved.ok, false);
+    assert.deepEqual([result.ok, result.findings, result.unread], [true, [], []]);
+    assert.deepEqual(result.roles?.map(({ role, scenario, call }) => [role, scenario, call]), [['work', 'a', 0]]);
+  });
+
+  it('gives the findings of a sweep simulation whose compile runs out of stack, and its scenario as unread', async (context) => {
+    const files = await writeFiles('overflow-later', "// @dead-agent-end the worker died\nconst answer = await agent('Run.', { label: 'work' });\nreturn { status: answer === null ? 'the worker died' : 'done' };\n", ANSWER_ALL_SCENARIOS);
+    const { script } = await validate({ script: files.script });
+    const { Script } = vm;
+    let compileCount = 0;
+
+    // The named import in run-simulation.js reads the builtin's export object only after a sync.
+    context.mock.method(vm, 'Script', function compileOnce(text, options) {
+      compileCount += 1;
+      if (compileCount === 2) throw new RangeError('Maximum call stack size exceeded');
+      return new Script(text, options);
+    });
+    syncBuiltinESMExports();
+
+    try {
+      assert.deepEqual(await sweep(files), {
+        ok: false,
+        script,
+        runtime: CONTRACT_RUNTIME_VERSION,
+        scenarioCount: 1,
+        roles: null,
+        findings: [{ rule: 'source-too-deep', message: 'The script nests code deeper than dwfb can read', fix: FIXES['source-too-deep'], file: script, line: 1, column: 1 }],
+        unread: [{ scenario: 'a', reason: 'refused' }],
+      });
+    } finally {
+      context.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
   });
 
   it('runs each scenario once as its own simulation, and one sweep simulation per role with a dead call', async () => {

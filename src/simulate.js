@@ -182,13 +182,13 @@ const SCRIPT_COMPILE_OUT_OF_STACK = Symbol('script compile out of stack');
 export async function simulate(options = /** @type {{ script: string }} */ ({})) {
   const { script, scenario } = readOptions(options);
 
-  return simulateScenario(script, scenario, null);
+  return simulateCheckedScript(await checkScriptFile(script), scenario);
 }
 
 /**
  * Simulates as simulate() does, with the call of one index dead: it gets null and the scenario's respond is not
- * asked for it. It is apart from simulate(), which the package exports, so a dead call is no option of the public
- * interface.
+ * asked for it. Only a test calls it, since a sweep simulates the one text of the script that it read, through
+ * simulateCheckedScript().
  * @param {{ script: string, scenario?: Scenario }} options As simulate() takes them.
  * @param {number} deadCallIndex The index of the call that gets null in place of its scripted return.
  * @returns {Promise<Trace>}
@@ -196,7 +196,7 @@ export async function simulate(options = /** @type {{ script: string }} */ ({}))
 export async function simulateWithDeadCall(options, deadCallIndex) {
   const { script, scenario } = readOptions(options);
 
-  return simulateScenario(script, scenario, deadCallIndex);
+  return simulateCheckedScript(await checkScriptFile(script), scenario, deadCallIndex);
 }
 
 /**
@@ -209,18 +209,19 @@ export async function simulateWithDeadCall(options, deadCallIndex) {
 export async function simulateWithCompile(options, compile) {
   const { script, scenario } = readOptions(options);
 
-  return simulateScenario(script, scenario, null, compile);
+  return simulateCheckedScript(await checkScriptFile(script), scenario, null, compile);
 }
 
 /**
- * @param {string} script
- * @param {Scenario} scenario
- * @param {number | null} deadCallIndex The index of the call that gets null in place of its scripted return, or null.
+ * Simulates as simulate() does and reads no file, so that a command with many scenarios runs each of them against
+ * one text of the script, also when the script is saved while the command runs.
+ * @param {import('./validate.js').CheckedScript} checkedScript
+ * @param {Scenario} scenario A scenario that checkScenario accepts.
+ * @param {number | null} [deadCallIndex] The index of the call that gets null in place of its scripted return, or null.
  * @param {typeof compileSimulationScript} [compile]
  * @returns {Promise<Trace>}
  */
-async function simulateScenario(script, scenario, deadCallIndex, compile = compileSimulationScript) {
-  const { scriptPath, text, findings } = await checkScriptFile(script);
+export async function simulateCheckedScript({ scriptPath, text, findings }, scenario, deadCallIndex = null, compile = compileSimulationScript) {
   const traceHead = { script: scriptPath, scenario: scenario.name ?? null, runtime: CONTRACT_RUNTIME_VERSION };
 
   if (findings.length > 0) return createTraceWithoutRun(traceHead, { kind: 'refused', findings });

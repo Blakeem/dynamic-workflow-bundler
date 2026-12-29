@@ -18,13 +18,16 @@ const [NODE_MAJOR_VERSION, NODE_MINOR_VERSION] = process.versions.node.split('.'
 // module when the file holds module syntax.
 export const IS_MODULE_SYNTAX_DETECTED = NODE_MAJOR_VERSION > 22 || (NODE_MAJOR_VERSION === 22 && NODE_MINOR_VERSION >= 7);
 
+/** @type {Set<(reason: Error) => void>} The function that rejects each load that waits. */
+const waitingLoads = new Set();
+
 /**
  * Imports a file the user wrote, such as a config file, as an ES module. Node keeps each module it loads by
  * its real path, so a later call in the same process, by any spelling of the path, reads the file as the
  * first call loaded it.
  * Rejects with a UsageError for a missing file, a folder or a path that ends in a path separator or a `.` or
- * `..` segment, and a file that fails to load. For a syntax error the message names the file and line that
- * does not parse.
+ * `..` segment, and a file that fails to load, such as one whose load waits on a promise that nothing settles. For
+ * a syntax error the message names the file and line that does not parse.
  * @param {string} path Relative to the working directory, or absolute.
  * @param {string} fileLabel The file as each message opens with it, such as `The config file dwfb.config.js`.
  * @param {string} moduleFileRecovery The recovery that gives the file a .mjs ending, which a message names
@@ -47,10 +50,35 @@ export async function importModuleFile(path, fileLabel, moduleFileRecovery) {
   // every spelling of one file shares one module record.
   realFile = await realpath(file);
   try {
-    return await import(pathToFileURL(realFile).href);
+    return await importUntilIdle(pathToFileURL(realFile).href);
   } catch (error) {
     throw new UsageError(await formatLoadFailure(error, file, fileLabel, moduleFileRecovery));
   }
+}
+
+/**
+ * Node emits beforeExit only when no work is left, so a slow load that still works is not refused. Without the
+ * listener Node ends the process with exit code 13 and names no file (Node.js 24.22.1). One listener serves every
+ * load, since Node prints a warning for more than 10 listeners of one event.
+ * @param {string} url
+ * @returns {Promise<Record<string, unknown>>} The module namespace. Rejects as the import does, and when the
+ *   process has no work left before the import settles.
+ */
+async function importUntilIdle(url) {
+  const { promise: idleRejection, reject } = Promise.withResolvers();
+
+  if (waitingLoads.size === 0) process.on('beforeExit', rejectWaitingLoads);
+  waitingLoads.add(reject);
+  try {
+    return await Promise.race([import(url), idleRejection]);
+  } finally {
+    waitingLoads.delete(reject);
+    if (waitingLoads.size === 0) process.off('beforeExit', rejectWaitingLoads);
+  }
+}
+
+function rejectWaitingLoads() {
+  for (const reject of waitingLoads) reject(new Error('It or a file it imports waits on a promise that nothing settles'));
 }
 
 /**

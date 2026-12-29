@@ -5,6 +5,7 @@ import { quoteText } from '../src/format-hidden-characters.js';
 import { formatInspectionText } from '../src/format-inspection-text.js';
 import { CONFIG_FILES_TEXT } from '../src/load-config.js';
 import { selectInspectScenario } from '../src/select-scenarios.js';
+import { checkScriptFile } from '../src/validate.js';
 import { findScriptTarget } from './find-script-target.js';
 import { findScriptUsageProblem, ONE_SCRIPT_PROBLEM } from './find-script-usage-problem.js';
 import { loadTargetScenarios } from './load-target-scenarios.js';
@@ -110,5 +111,5 @@ function readIndex(text) {
 async function simulateTarget(target, name) {
   const fileScenario = selectInspectScenario(await loadTargetScenarios(target), name, target.scenariosFile);
 
-  return simulateScenario(target.script, fileScenario, target.scenariosFile);
+  return simulateScenario(target.script, await checkScriptFile(target.script), fileScenario, target.scenariosFile);
 }

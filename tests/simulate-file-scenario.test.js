@@ -6,6 +6,7 @@ import { after, describe, it } from 'node:test';
 import { simulateFileScenario } from '../src/simulate-file-scenario.js';
 import { simulate, simulateWithDeadCall } from '../src/simulate.js';
 import { UsageError } from '../src/usage-error.js';
+import { checkScriptFile } from '../src/validate.js';
 
 const folder = await mkdtemp(join(tmpdir(), 'dwfb-simulate-file-scenario-'));
 const script = join(folder, 'answer.js');
@@ -32,7 +33,7 @@ async function findRejection(promise) {
 describe('simulateFileScenario', () => {
   it('resolves to the trace that simulate() gives for the scenario', async () => {
     const scenario = { name: 'a', respond: { '': 'ok' } };
-    const trace = await simulateFileScenario(script, { name: 'a', expect: 'returned', scenario }, 'answer.scenarios.js');
+    const trace = await simulateFileScenario(script, await checkScriptFile(script), { name: 'a', expect: 'returned', scenario }, 'answer.scenarios.js');
 
     assert.deepEqual(trace, await simulate({ script, scenario }));
   });
@@ -43,21 +44,29 @@ describe('simulateFileScenario', () => {
     };
     const scenario = { name: 'a\nb', respond };
     const simulateFailure = await findRejection(simulate({ script, scenario }));
-    const failure = await findRejection(simulateFileScenario(script, { name: 'a\nb', expect: 'returned', scenario }, 'answer.scenarios.js'));
+    const failure = await findRejection(simulateFileScenario(script, await checkScriptFile(script), { name: 'a\nb', expect: 'returned', scenario }, 'answer.scenarios.js'));
 
     assert.ok(failure instanceof UsageError);
     assert.equal(failure.message, `The simulation of ${script} with the scenario "a\\u{000A}b" of answer.scenarios.js cannot run. ${simulateFailure.message}`);
     assert.equal(/** @type {Error} */ (failure.cause).message, simulateFailure.message);
   });
 
+  it('rejects for a scenario that the code of an earlier scenario broke after the scenarios file was checked', async () => {
+    const scenario = { name: 'a', args: () => 1 };
+    const failure = await findRejection(simulateFileScenario(script, await checkScriptFile(script), { name: 'a', expect: 'returned', scenario }, 'answer.scenarios.js'));
+
+    assert.ok(failure instanceof UsageError);
+    assert.equal(failure.message, `The simulation of ${script} with the scenario "a" of answer.scenarios.js cannot run. The scenario args are a function, which JSON cannot carry`);
+  });
+
   it('resolves to the trace that simulateWithDeadCall() gives for a dead call, and names the dead call in a rejection', async () => {
     const deadCall = { index: 0, label: 'work', prompt: 'Run.', opts: { label: 'work' }, group: null, phase: null, returned: 'ok' };
     const scenario = { name: 'a', respond: { '': 'ok' } };
     const throwing = { name: 'a', respond: () => { throw new Error('broken'); } };
-    const failure = await findRejection(simulateFileScenario(twoCallScript, { name: 'a', expect: 'returned', scenario: throwing }, 'answer.scenarios.js', deadCall));
+    const failure = await findRejection(simulateFileScenario(twoCallScript, await checkScriptFile(twoCallScript), { name: 'a', expect: 'returned', scenario: throwing }, 'answer.scenarios.js', deadCall));
     const simulateFailure = await findRejection(simulateWithDeadCall({ script: twoCallScript, scenario: throwing }, 0));
 
-    assert.deepEqual(await simulateFileScenario(script, { name: 'a', expect: 'returned', scenario }, 'answer.scenarios.js', deadCall), await simulateWithDeadCall({ script, scenario }, 0));
+    assert.deepEqual(await simulateFileScenario(script, await checkScriptFile(script), { name: 'a', expect: 'returned', scenario }, 'answer.scenarios.js', deadCall), await simulateWithDeadCall({ script, scenario }, 0));
     assert.equal(failure.message, `The simulation of ${twoCallScript} with the scenario "a" of answer.scenarios.js and call 0 (label "work") dead cannot run. ${simulateFailure.message}`);
   });
 });

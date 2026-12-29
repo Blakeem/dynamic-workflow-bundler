@@ -43,7 +43,17 @@ Options:
 Run dwfb <command> --help to see the options of a command.
 `;
 
+for (const stream of [process.stdout, process.stderr]) stream.on('error', ignoreClosedPipe);
 process.exitCode = await runCommand(process.argv.slice(2));
+
+/**
+ * A reader such as `head` may close the pipe early, and the command must still finish its file writes and keep its
+ * own exit code. Without a listener, Node ends the process with exit code 1 at the next write.
+ * @param {NodeJS.ErrnoException} error
+ */
+function ignoreClosedPipe(error) {
+  if (error.code !== 'EPIPE') throw error;
+}
 
 /**
  * Imports the module of a command only when the command runs, since the modules of all commands together cost

@@ -129,6 +129,13 @@ throw new Error(['a', cwd + sep + 'a.js', 'b', sep + sep + '?' + sep + 'UNC' + c
         loadConfig(join(folder, 'dwfb.config.mjs')),
         (error) => error.message.endsWith(`Cannot find module '${displayFolder}/missing.js' imported from ${displayFolder}/dwfb.config.mjs`),
       );
+      // Node names the package.json of this error with no quotes.
+      await writeFile(join(folder, 'package.json'), '{ bad\n');
+      await writeFile(join(folder, 'dwfb.config.js'), 'export default { workflows: [] };\n');
+      await assert.rejects(loadConfig(join(folder, 'dwfb.config.js')), (error) => {
+        assert.ok(error.message.endsWith(`Invalid package config ${displayFolder}/package.json`), error.message);
+        return true;
+      });
     } finally {
       await rm(parentFolder, { recursive: true, force: true });
     }

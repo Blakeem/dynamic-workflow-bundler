@@ -45,11 +45,12 @@ import { checkScriptFile } from './validate.js';
 export async function sweep(options = /** @type {SweepOptions} */ ({})) {
   const { script, scenarios } = readScenariosOptions(options, 'sweep()');
   const fileScenarios = await loadScenarios(scenarios);
-  const { scriptPath, text, findings: contractFindings } = await checkScriptFile(script);
+  const checkedScript = await checkScriptFile(script);
+  const { scriptPath, text, findings: contractFindings } = checkedScript;
   const runs = [];
   const sweeps = [];
 
-  for (const fileScenario of fileScenarios) runs.push({ name: fileScenario.name, trace: await simulateFileScenario(script, fileScenario, scenarios) });
+  for (const fileScenario of fileScenarios) runs.push({ name: fileScenario.name, trace: await simulateFileScenario(script, checkedScript, fileScenario, scenarios) });
 
   const unread = listUnreadScenarios(runs);
   const head = { script: scriptPath, runtime: CONTRACT_RUNTIME_VERSION, scenarioCount: runs.length };
@@ -66,9 +67,10 @@ export async function sweep(options = /** @type {SweepOptions} */ ({})) {
       sweeps.push(null);
       continue;
     }
-    const trace = await simulateFileScenario(script, fileScenarios[deadCall.runIndex], scenarios, deadCall.call);
+    const trace = await simulateFileScenario(script, checkedScript, fileScenarios[deadCall.runIndex], scenarios, deadCall.call);
 
-    // Each simulation reads the script again, so a script saved with a broken contract after its check is refused here.
+    // The compile of the script can run out of stack in this simulation and not in an earlier one, since the depth
+    // that overflows it shifts from run to run.
     if (trace.end.kind === 'refused') return { ok: false, ...head, roles: null, findings: trace.end.findings, unread: listUnreadScenarios([{ name: runs[deadCall.runIndex].name, trace }]) };
     sweeps.push({ deadCall, trace });
   }

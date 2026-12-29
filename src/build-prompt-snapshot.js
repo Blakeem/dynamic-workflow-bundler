@@ -119,11 +119,12 @@ function readSnapshotCall({ label, prompt, opts }, scenario, scriptRoles) {
  * @returns {string} The prompt with the item masked, and then with the masks of maskNumbers. The item is
  *   masked only where no letter or decimal digit of any script touches it, so the item `1` leaves the `1` of
  *   `12` to the number mask. An item that maskNumbers turns into one `N` is left to it, since the item `1`
- *   would also take the `1` of `round 1`. A word item that the prompt's fixed text also holds, such as `a`,
- *   still splits a variant.
+ *   would also take the `1` of `round 1`. The item `N` is a word item, since it equals the number mask before
+ *   any mask is applied. A word item that the prompt's fixed text also holds, such as `a`, still splits a variant.
  */
 function maskPrompt(prompt, item) {
-  const isItemMasked = item !== '' && maskNumbers(item) !== NUMBER_MASK;
+  const isNumberItem = item !== NUMBER_MASK && maskNumbers(item) === NUMBER_MASK;
+  const isItemMasked = item !== '' && !isNumberItem;
   const itemMasked = isItemMasked ? prompt.replace(createWordPattern(item), ITEM_MASK) : prompt;
 
   return maskNumbers(itemMasked);

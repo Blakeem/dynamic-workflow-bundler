@@ -11,6 +11,13 @@ import { UsageError } from './usage-error.js';
 const VALIDATE_OPTION_KEYS = new Set(['script']);
 
 /**
+ * @typedef {object} CheckedScript One read of a workflow script file, with its contract findings.
+ * @property {string} scriptPath The script as ValidateResult names it.
+ * @property {string | null} text Null for a file larger than READ_BYTE_LIMIT.
+ * @property {Finding[]} findings
+ */
+
+/**
  * @typedef {object} ValidateOptions
  * @property {string} script The workflow script, relative to the working directory or absolute.
  */
@@ -48,8 +55,7 @@ export async function validate(options = /** @type {ValidateOptions} */ ({})) {
 /**
  * Reads a workflow script file and checks it against the contract, as validate() does.
  * @param {string} script A path that is not empty, as ValidateOptions holds it.
- * @returns {Promise<{ scriptPath: string, text: string | null, findings: Finding[] }>} `scriptPath` as
- *   ValidateResult names it. `text` is null for a file larger than READ_BYTE_LIMIT.
+ * @returns {Promise<CheckedScript>}
  */
 export async function checkScriptFile(script) {
   const { size, bytes } = await readScript(script);

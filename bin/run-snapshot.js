@@ -5,8 +5,8 @@ import { formatSnapshotJson } from '../src/format-snapshot-json.js';
 import { formatSnapshotText } from '../src/format-snapshot-text.js';
 import { CONFIG_FILES_TEXT } from '../src/load-config.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
-import { snapshot } from '../src/snapshot.js';
-import { validate } from '../src/validate.js';
+import { snapshotCheckedScript } from '../src/snapshot.js';
+import { checkScriptFile } from '../src/validate.js';
 import { PROMPT_SNAPSHOT_KIND } from './document-kinds.js';
 import { loadTargetScenarios } from './load-target-scenarios.js';
 import { readScriptName } from './read-script-name.js';
@@ -62,19 +62,16 @@ export async function runSnapshot(args) {
  * @returns {Promise<SnapshotTarget>}
  */
 async function readSnapshotTarget(target) {
-  let result = null;
   let fileLabel = null;
   let document = null;
-  let findings = [];
+  const fileScenarios = await loadTargetScenarios(target);
+  const checkedScript = await checkScriptFile(target.script);
+  const result = await snapshotCheckedScript(target.script, checkedScript, fileScenarios, target.scenariosFile, target.promptBudgets);
 
-  // loadTargetScenarios names the workflow of a scenarios file that does not load, which snapshot() cannot name.
-  await loadTargetScenarios(target);
-  result = await snapshot({ script: target.script, scenarios: target.scenariosFile, promptBudgets: target.promptBudgets ?? undefined });
   if (target.file !== null) fileLabel = await formatRealDisplayPath(target.file);
-  if (result.variants !== null && result.callCount > 0) document = formatPromptSnapshot(await readScriptName(target.script), result.variants);
-  if (result.unread.length > 0) findings = (await validate({ script: target.script })).findings;
+  if (result.variants !== null && result.callCount > 0) document = formatPromptSnapshot(readScriptName(/** @type {string} */ (checkedScript.text)), result.variants);
 
-  return { target, result, fileLabel, document, findings };
+  return { target, result, fileLabel, document, findings: checkedScript.findings };
 }
 
 /**

@@ -9,6 +9,7 @@ import { CONTRACT_RUNTIME_VERSION } from '../src/contract.js';
 import { formatPromptSnapshot } from '../src/format-prompt-snapshot.js';
 import { formatSimulationEnd } from '../src/format-simulation-end.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
+import { formatSavingScenarios } from './support/format-saving-scenarios.js';
 
 const ORACLE_FOLDER = fileURLToPath(new URL('./fixtures/prompt-snapshot/', import.meta.url));
 const ORACLE_FILES = { script: join(ORACLE_FOLDER, 'review.js'), scenarios: join(ORACLE_FOLDER, 'review.scenarios.js') };
@@ -135,6 +136,13 @@ describe('snapshot', () => {
     assert.deepEqual(result.roles, []);
     assert.equal(result.callCount, 0);
     assert.deepEqual(result.unread, []);
+  });
+
+  it('runs every scenario against the text it read first when the script is saved during the first simulation', async () => {
+    const result = await snapshot(await writeFiles('saved', "await agent('Run.', { label: 'work' });\nreturn { status: 'done' };\n", formatSavingScenarios('saved')));
+
+    assert.deepEqual([result.ok, result.unread, result.callCount], [true, [], 2]);
+    assert.deepEqual(result.variants?.map(({ role }) => role), ['work']);
   });
 
   it('rejects options of another shape', async () => {

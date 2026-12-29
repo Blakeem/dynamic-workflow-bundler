@@ -232,6 +232,12 @@ describe('buildPromptSnapshot', () => {
     assert.deepEqual(listVariantNames(build([createSimulation('a', hex)])), ['review 1 1 review:c0ffee5d']);
   });
 
+  it('masks the item N as a word item, though it equals the number mask', () => {
+    const calls = ['M', 'N'].map((item) => ({ label: `review:${item}`, prompt: `Review the shard ${item}. Report at most 3 findings.` }));
+
+    assert.deepEqual(listVariantNames(build([createSimulation('a', calls)])), ['review 1 1 review:M']);
+  });
+
   it('gives each role the largest prompt of every call of the role, and its prompt budget', () => {
     const result = build(
       [createSimulation('a', [{ label: 'review:core', prompt: 'Review core.' }, { label: 'review:tools', prompt: 'Review tools.' }, { label: 'verify r1', prompt: 'Verify.' }])],

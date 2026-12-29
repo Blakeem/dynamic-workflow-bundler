@@ -48,13 +48,14 @@ import { checkScriptFile } from './validate.js';
 export async function cover(options = /** @type {CoverOptions} */ ({})) {
   const { script, scenarios } = readScenariosOptions(options, 'cover()');
   const fileScenarios = await loadScenarios(scenarios);
-  const { scriptPath, text, findings } = await checkScriptFile(script);
+  const checkedScript = await checkScriptFile(script);
+  const { scriptPath, text, findings } = checkedScript;
   const runs = [];
 
   for (const fileScenario of fileScenarios) {
     const { name, endState } = fileScenario;
 
-    runs.push({ name, endState, trace: await simulateFileScenario(script, fileScenario, scenarios) });
+    runs.push({ name, endState, trace: await simulateFileScenario(script, checkedScript, fileScenario, scenarios) });
   }
   const coverage = buildCoverage({ file: scriptPath, text, contractFindings: findings, runs });
   const ok = coverage.unread.length === 0 && coverage.findings.length === 0;

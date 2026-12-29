@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +50,24 @@ describe('importModuleFile', () => {
     await assertUsageError(join(folder, 'missing.mjs'), /^The data file d\.js does not exist$/);
     await assertUsageError(join(folder, 'folder.mjs'), /^The data file d\.js is not a file$/);
     await assertUsageError(throwing, /^The data file d\.js does not load\. Not ready$/);
+  });
+
+  it('imports more files at once than the listeners one event takes with no warning, and leaves no listener', async () => {
+    const warnings = [];
+    const recordWarning = (warning) => warnings.push(warning.name);
+    const slowText = 'await new Promise((resolve) => { setTimeout(resolve, 20); });\nexport default 1;\n';
+    const files = await Promise.all(Array.from({ length: EventEmitter.defaultMaxListeners + 1 }, (_, index) => writeTestFile(`slow/${index}.mjs`, slowText)));
+    const listenerCount = process.listenerCount('beforeExit');
+
+    process.on('warning', recordWarning);
+    try {
+      await Promise.all(files.map((file) => importModuleFile(file, LABEL, RECOVERY)));
+    } finally {
+      process.off('warning', recordWarning);
+    }
+
+    assert.deepEqual(warnings, []);
+    assert.equal(process.listenerCount('beforeExit'), listenerCount);
   });
 
   it('names the file and line of a syntax error in the file or a module it imports', async () => {

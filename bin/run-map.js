@@ -5,9 +5,9 @@ import { formatFlowMap } from '../src/format-flow-map.js';
 import { formatHiddenCharacters } from '../src/format-hidden-characters.js';
 import { formatMapJson } from '../src/format-map-json.js';
 import { CONFIG_FILES_TEXT } from '../src/load-config.js';
-import { map } from '../src/map.js';
+import { mapCheckedScript } from '../src/map.js';
 import { formatRealDisplayPath } from '../src/real-path.js';
-import { validate } from '../src/validate.js';
+import { checkScriptFile } from '../src/validate.js';
 import { FLOW_MAP_KIND } from './document-kinds.js';
 import { loadTargetScenarios } from './load-target-scenarios.js';
 import { readScriptName } from './read-script-name.js';
@@ -27,8 +27,9 @@ starts with a role. A role is the text before the first \${...} of a label strin
 returns an object whose status is a string of 1 or more characters, or its scenario has an endState. An error
 that the script throws on purpose is created by the throw new <Name>(...) statement that throws it. After the
 top level of the script or a lane starts a parallel() or pipeline() group, it makes no agent() call of its own
-before the last call made in that group or in a group started inside it. A lane is one thunk of a parallel() or
-one item of a pipeline().
+before the last call made in that group or in a group started inside it. It also starts no group after the last
+call made in another of its groups while a third of its groups runs beside both. A lane is one thunk of a
+parallel() or one item of a pipeline().
 
 Options:
   --scenarios <file>   Read the scenarios of the script from this file.
@@ -62,19 +63,16 @@ export async function runMap(args) {
  * @returns {Promise<MappedTarget>}
  */
 async function mapTarget(target) {
-  let result = null;
   let fileLabel = null;
   let document = null;
-  let findings = [];
+  const fileScenarios = await loadTargetScenarios(target);
+  const checkedScript = await checkScriptFile(target.script);
+  const result = await mapCheckedScript(target.script, checkedScript, fileScenarios, target.scenariosFile);
 
-  // loadTargetScenarios names the workflow of a scenarios file that does not load, which map() cannot name.
-  await loadTargetScenarios(target);
-  result = await map({ script: target.script, scenarios: target.scenariosFile });
   if (target.file !== null) fileLabel = await formatRealDisplayPath(target.file);
-  if (result.ok) document = formatFlowMap(await readScriptName(target.script), /** @type {import('../src/build-flow-graph.js').FlowGraph} */ (result.graph));
-  else findings = (await validate({ script: target.script })).findings;
+  if (result.ok) document = formatFlowMap(readScriptName(/** @type {string} */ (checkedScript.text)), /** @type {import('../src/build-flow-graph.js').FlowGraph} */ (result.graph));
 
-  return { target, result, fileLabel, document, findings };
+  return { target, result, fileLabel, document, findings: checkedScript.findings };
 }
 
 /**
