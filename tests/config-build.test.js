@@ -436,9 +436,12 @@ describe('dwfb build with a config file', () => {
     assert.ok(names.length >= 10);
     for (const name of names) {
       const { status, stdout, stderr } = runCommand(['build'], join(CONFIG_FIXTURES, name));
+      // Node 26 prints its own trace to stderr ahead of the message for a config file that throws an empty text.
+      const message = name === 'throws-empty-text' ? stderr.split('\n').slice(-2).join('\n') : stderr;
+
       assert.equal(status, 2, name);
       assert.equal(stdout, '', name);
-      assert.match(stderr, /^dwfb build: (The config file|Workflows? \d+(?: and \d+)? of the config file) dwfb\.config\.js [^\n]+\.\n$/, name);
+      assert.match(message, /^dwfb build: (The config file|Workflows? \d+(?: and \d+)? of the config file) dwfb\.config\.js [^\n]+\.\n$/, name);
     }
   });
 });

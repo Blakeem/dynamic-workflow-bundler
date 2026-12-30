@@ -26,8 +26,10 @@ const LEFT_OUT_KEYS = [
 const MAXIMUM_LEFT_OUT_KEYS = 16;
 // The names this project's context defines, apart from the ones a Node context already has.
 const STAND_IN_NAMES = ['__wRg$loop', '__wRg$resolve', 'agent', 'args', 'budget', 'clearTimeout', 'console', 'log', 'parallel', 'phase', 'pipeline', 'setTimeout', 'then', 'workflow'];
-// A short limit ends a sync loop fast and gives the code before the first await room under the load of the full suite.
+// A short limit ends a sync loop fast.
 const SHORT_TIME_LIMIT_MS = 50;
+// The limit for a script whose first code must finish within it, since 50 ms ran out under full CPU load.
+const LONG_TIME_LIMIT_MS = 500;
 // On Node.js 24.22.1 the validator ran out of stack at 300 levels, and JSON.stringify kept going past 2,000.
 const DEEP_SCHEMA_DEPTH = 1000;
 // On Node.js 24.22.1 JSON.stringify ran out of stack at 3,000 levels.
@@ -127,7 +129,6 @@ describe('the end of a script', () => {
 describe('the frames of a thrown error', () => {
   // A meta statement over three lines puts the body's first line on line 3 of the script.
   const TALL_META = "export const meta = { name: 'p',\n  description: 'd',\n}";
-  const READ_TIME_LIMIT_MS = 100;
   const CHILD_TIME_LIMIT_MS = 20000;
 
   /**
@@ -255,7 +256,7 @@ describe('the frames of a thrown error', () => {
       `${TALL_META}${handOver}\nglobalThis.Error = new Proxy(Error, { getOwnPropertyDescriptor() { while (true) {} } })\nthrow new RangeError('x')`,
     ];
     // A child process, since a read with no time limit holds the event loop, and a test timer then never fires.
-    const code = `import { runSimulation } from '${moduleUrl}'; const results = []; for (const text of ${JSON.stringify(texts)}) { let opts = null; const { end } = await runSimulation(text, { answerCall: (call) => { opts = call.opts; return 'ok' } }, ${READ_TIME_LIMIT_MS}); results.push({ end, names: Object.getOwnPropertyNames(opts.scriptGlobal), before: [...opts.before] }) } process.stdout.write(JSON.stringify(results));`;
+    const code = `import { runSimulation } from '${moduleUrl}'; const results = []; for (const text of ${JSON.stringify(texts)}) { let opts = null; const { end } = await runSimulation(text, { answerCall: (call) => { opts = call.opts; return 'ok' } }, ${LONG_TIME_LIMIT_MS}); results.push({ end, names: Object.getOwnPropertyNames(opts.scriptGlobal), before: [...opts.before] }) } process.stdout.write(JSON.stringify(results));`;
     const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: CHILD_TIME_LIMIT_MS });
     const results = JSON.parse(stdout);
 
@@ -532,8 +533,8 @@ describe('time', () => {
 describe('the time limit', () => {
   it(`stops code before the first await past the limit, with the runtime's message for ${SCRIPT_TIME_LIMIT_MS} ms, and no code after it`, async () => {
     const stopped = await simulateBody('while (true) {}', {}, SHORT_TIME_LIMIT_MS);
-    // The loop takes about 350 ms, so it runs past the limit and shows that code after the first await is not stopped.
-    const awaited = await simulateBody('await null\nlet total = 0\nfor (let index = 0; index < 5e8; index += 1) total += index\nreturn total > 0', {}, SHORT_TIME_LIMIT_MS);
+    // The loop takes about 1100 ms, so it runs past the limit and shows that code after the first await is not stopped.
+    const awaited = await simulateBody('await null\nlet total = 0\nfor (let index = 0; index < 1.5e9; index += 1) total += index\nreturn total > 0', {}, LONG_TIME_LIMIT_MS);
 
     assert.deepEqual(stopped.end, { kind: 'threw', name: 'Error', message: `Script execution timed out after ${SCRIPT_TIME_LIMIT_MS}ms`, frames: [] });
     assert.deepEqual(awaited.end, { kind: 'returned', value: true });
@@ -804,7 +805,7 @@ describe('a stop', () => {
   });
 
   it('ends the simulation as stopped when code after the stop runs past the time limit', async () => {
-    const { end } = await simulateBody("agent('a')\nwhile (true) {}", { answerCall: () => { throw new SimulationStop(); } }, SHORT_TIME_LIMIT_MS);
+    const { end } = await simulateBody("agent('a')\nwhile (true) {}", { answerCall: () => { throw new SimulationStop(); } }, LONG_TIME_LIMIT_MS);
 
     assert.deepEqual(end, { kind: 'stopped' });
   });

@@ -14,6 +14,18 @@ const THIS_FILE = fileURLToPath(import.meta.url);
 
 after(removeTemporaryFolders);
 
+/**
+ * @param {string} path Absolute.
+ * @returns {boolean} False for a path through a link and for a path whose real path cannot be read.
+ */
+function isRealPath(path) {
+  try {
+    return fs.realpathSync(path) === path;
+  } catch {
+    return false;
+  }
+}
+
 describe('formatErrorCause with an unquoted path that holds a space', () => {
   let folder = '';
   let displayFolder = '';
@@ -47,9 +59,10 @@ describe('formatErrorCause with an unquoted path that holds a space', () => {
 
   it('names an existing folder directly under the root by its entire path', async (context) => {
     const { root } = parse(folder);
-    const name = (await readdir(root)).find((entry) => /^\w+ [\w ]+$/.test(entry) && fs.existsSync(join(root, entry)));
+    // formatErrorCause names a link by its target, and formatRealDisplayPath names it by its own name.
+    const name = (await readdir(root)).find((entry) => /^\w+ [\w ]+$/.test(entry) && isRealPath(join(root, entry)));
 
-    if (name === undefined) return context.skip('the root holds no name with a space');
+    if (name === undefined) return context.skip('the root holds no name with a space, other than a link');
     assert.equal(await formatErrorCause(`Cannot scan ${join(root, name)} now`), `Cannot scan ${await formatRealDisplayPath(join(root, name))} now`);
   });
 
