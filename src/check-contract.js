@@ -30,6 +30,9 @@ export const SCRIPT_TREE_DEPTH_MESSAGE = 'The script nests code deeper than dwfb
 const NON_DEFINING_ASSIGNMENT = '&&=';
 const IMMEDIATE_FUNCTION_TYPES = new Set(['FunctionExpression', 'ArrowFunctionExpression']);
 const INVOKING_METHOD_NAMES = new Set(['call', 'apply']);
+// A script can call a hoisted function above its text, so a write inside one has no known first place. The range
+// also covers code that cannot call the function, since a missed read throws in the first simulation that reaches it.
+const HOISTED_WRITE_RANGE = Object.freeze({ start: 0, end: Infinity, laterRoundBranch: null });
 const NON_STRING_EXPRESSION_TYPES = new Set(['ArrayExpression', 'ObjectExpression', 'ArrowFunctionExpression', 'FunctionExpression', 'ClassExpression']);
 
 // Each fact below was measured on Claude Code 2.1.332.
@@ -261,7 +264,7 @@ function checkBodyNodes(bodyProgram, addFinding) {
   // An instance field initializer runs at each `new`, as a function body runs at each call, and a static one runs with the class.
   // A function called where it is written, such as the scope a build wraps around a module, runs at that point unless it is async or a generator.
   const isDeferredChild = (node, child) => (isFunctionNode(node) && !immediateFunctions.has(node)) || (node.type === 'PropertyDefinition' && !node.static && child === node.value);
-  const visit = (node, isDeferred) => {
+  const visit = (node, isDeferred, isHoisted) => {
     // Acorn shares one node between the two names of `export { a }`.
     if (visitedNodes.has(node)) return;
     visitedNodes.add(node);
@@ -292,7 +295,7 @@ function checkBodyNodes(bodyProgram, addFinding) {
     if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left.type !== 'VariableDeclaration') {
       for (const identifier of listPatternIdentifiers(node.left)) assignedNodes.add(identifier);
     }
-    const definingWrite = readDefiningWrite(node, loopPlaces.get(node) ?? null);
+    const definingWrite = readDefiningWrite(node, loopPlaces.get(node) ?? null, isHoisted);
     for (const target of definingWrite.targets) {
       const globalThisName = readGlobalThisName(target);
       if (globalThisName !== null) globalThisDefinedRanges.set(globalThisName, [...(globalThisDefinedRanges.get(globalThisName) ?? []), ...definingWrite.definedRanges]);
@@ -301,10 +304,10 @@ function checkBodyNodes(bodyProgram, addFinding) {
     const immediateFunction = readImmediateFunction(node);
     if (immediateFunction !== null) immediateFunctions.add(immediateFunction);
 
-    for (const child of listChildNodes(node)) visit(child, isDeferred || isDeferredChild(node, child));
+    for (const child of listChildNodes(node)) visit(child, isDeferred || isDeferredChild(node, child), isHoisted || node.type === 'FunctionDeclaration');
   };
 
-  visit(bodyProgram, false);
+  visit(bodyProgram, false, false);
   checkUndefinedNames(freeReferences, { typeofOperands, assignedNodes, deferredNodes, loopPlaces, globalThisDefinedRanges }, addFinding);
   checkAgentSchemas(bodyProgram, (node) => node.type === 'CallExpression' && isGlobalCall(node, 'agent'), isGlobal, addFinding);
 }
@@ -588,7 +591,8 @@ function readImmediateFunction(node) {
  * called where it is written, an async or generator function, or an instance field initializer, or in the repeated
  * parts of a loop around the write, which a later round runs again. A reference that only the loop would exempt
  * counts when its branch of the loop holds the write, since the first round to reach the write then runs the
- * reference while the name may have no value.
+ * reference while the name may have no value. A name that a function declaration writes this way is taken as defined
+ * everywhere in the script.
  * @param {SyntaxNode[]} freeReferences In source order.
  * @param {{ typeofOperands: Set<SyntaxNode>, assignedNodes: Set<SyntaxNode>, deferredNodes: Set<SyntaxNode>, loopPlaces: Map<SyntaxNode, LoopPlace>, globalThisDefinedRanges: Map<string, DefinedRange[]> }} referenceFacts
  *   `globalThisDefinedRanges` maps each name to the ranges of code that may run after a write to it as a property
@@ -632,12 +636,13 @@ function formatUndefinedNameMessage(name, verb) {
  * each one may hold a value: the code below the write in the text, and each repeated part of the outermost loop
  * around it, since a later round runs the code above the write after it. A for-in or for-of loop writes its target
  * before each run of its body and never when it visits nothing, so its body takes the place of the code below the
- * write.
+ * write. A write inside a function declaration has the entire script as its range.
  * @param {SyntaxNode} node
  * @param {LoopPlace | null} loopPlace Null for a node that no loop repeats.
+ * @param {boolean} isHoisted Whether the node sits inside a function declaration, at any depth.
  * @returns {{ targets: SyntaxNode[], definedRanges: DefinedRange[] }}
  */
-function readDefiningWrite(node, loopPlace) {
+function readDefiningWrite(node, loopPlace, isHoisted) {
   const isLoop = node.type === 'ForInStatement' || node.type === 'ForOfStatement';
   let targets = [];
   let firstRange = { start: node.end, end: Infinity };
@@ -649,6 +654,7 @@ function readDefiningWrite(node, loopPlace) {
   else if (isLoop && node.left.type !== 'VariableDeclaration') targets = listPatternTargets(node.left);
 
   if (targets.length === 0) return { targets, definedRanges: [] };
+  if (isHoisted) return { targets, definedRanges: [HOISTED_WRITE_RANGE] };
   if (isLoop) firstRange = { start: node.body.start, end: node.body.end };
   if (loopPlace !== null) laterRanges = loopPlace.repeatedParts.map(({ start, end }) => ({ start, end, laterRoundBranch: loopPlace.branch }));
   return { targets, definedRanges: [{ ...firstRange, laterRoundBranch: null }, ...laterRanges] };

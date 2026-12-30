@@ -10,14 +10,21 @@ import { findRealPath, formatSpelledDisplayPath } from './real-path.js';
 // space, so the pattern matches it up to its first white space and findBarePathToken reads its end from the disk.
 // On Windows a path may open with the \\?\ prefix, such as the package.json path of a module scope error, or
 // with a UNC share, as \\server\share\ or \\?\UNC\server\share\ gives it, and a file URL may name a host.
+// A message that the user's code throws may open a path with \\.\ or write a slash after the drive.
 const FILE_URL_ROOT = String.raw`file:\/\/[^\/\s'"]*\/`;
-const DISK_ROOT = String.raw`(?:\\\\\?\\)?[A-Za-z]:\\|\\\\(?:\?\\UNC\\)?[^\\\s'"]+\\[^\\\s'"]+\\|\/`;
+const DISK_ROOT = String.raw`(?:\\\\[?.]\\)?[A-Za-z]:[\\/]|\\\\(?:\?\\UNC\\)?[^\\\s'"]+\\[^\\\s'"]+\\|\/`;
 const ABSOLUTE_PATH_PATTERN = new RegExp([
   String.raw`(?<=(?<quote>['"]))(?:${FILE_URL_ROOT}|${DISK_ROOT})[^'"\n]+(?=\k<quote>)`,
   String.raw`(?<= imported from )(?:${FILE_URL_ROOT}|${DISK_ROOT})[^;\n]*`,
   String.raw`${FILE_URL_ROOT}[^\s'"]+`,
   String.raw`(?<bare>(?<![\w/\\.:])(?:${DISK_ROOT})[^\s'"]+)`,
 ].join('|'), 'g');
+// Windows rules, for a path that the user's code wrote. Every platform reads the form, since a path of that platform
+// can follow it in one token.
+const SLASH_DRIVE_PATTERN = /^(?:\\\\[?.]\\)?[A-Za-z]:\//;
+// Windows rules, for a path that the user's code wrote. No Windows file name holds a colon, so text that opens with a
+// URL scheme or a drive continues no folder name.
+const COLON_ROOT_PATTERN = /^(?:file:|\/[A-Za-z]:\/|(?:\\\\[?.]\\)?[A-Za-z]:)/;
 const BARE_PATH_TEXT_PATTERN = /^[^'"\n]*/;
 // A file name holds at most 255 characters on the supported platforms, and punctuation can follow it. With no limit,
 // a long line of prose after a path costs one disk read per word.
@@ -28,7 +35,9 @@ const TRAILING_PUNCTUATION_PATTERN = /^(.*?)([.,;:)]*)$/s;
 // Node quotes the pathname of a file URL for an invalid specifier, which on Windows puts a slash before the drive.
 const URL_PATHNAME_DRIVE_PATTERN = /^\/[A-Za-z]:\//;
 const WINDOWS_LONG_PATH_PREFIX = '\\\\?\\';
-const WINDOWS_LONG_UNC_PREFIX = '\\\\?\\UNC\\';
+// A drive must follow, since a device path such as \\.\pipe\x with no prefix reads as a relative path.
+const WINDOWS_DEVICE_DRIVE_PREFIX_PATTERN = /^\\\\\.\\(?=[A-Za-z]:)/;
+const WINDOWS_UNC_PREFIX_PATTERN = /^\\\\[?.]\\UNC\\/;
 const UNC_PREFIX = '\\\\';
 const TEXTLESS_THROW_CAUSE = 'Its code threw a value that has no text';
 
@@ -54,7 +63,8 @@ export async function formatErrorCause(error) {
   // The period goes before the paths are named, so a path named `.` at the message's end stays.
   periodlessMessage = message.replace(/\.$/, '');
   for (let match = pathPattern.exec(periodlessMessage); match !== null; match = pathPattern.exec(periodlessMessage)) {
-    const token = match.groups?.bare === undefined ? match[0] : findBarePathToken(periodlessMessage.slice(match.index), match[0]);
+    const matchToken = match.groups?.bare === undefined ? match[0] : findBarePathToken(periodlessMessage.slice(match.index), match[0]);
+    const token = SLASH_DRIVE_PATTERN.test(matchToken) ? endTokenBeforeNextPath(periodlessMessage, match.index, matchToken) : matchToken;
     cause += `${periodlessMessage.slice(position, match.index)}${await formatPathToken(token)}`;
     position = match.index + token.length;
     pathPattern.lastIndex = position;
@@ -104,6 +114,28 @@ function findBarePathToken(message, token) {
 }
 
 /**
+ * Ends a token before a second path in it, such as in `'C:/a -> /b'`, so that the second path is named on its own.
+ * @param {string} message
+ * @param {number} start Where the token starts in the message.
+ * @param {string} token
+ * @returns {string} The token up to its second path, else the entire token. Text with no URL scheme and no drive that
+ *   continues an existing folder, such as `/b` in `C:/Program Files (x86)/b`, is no second path.
+ */
+function endTokenBeforeNextPath(message, start, token) {
+  const pathPattern = new RegExp(ABSOLUTE_PATH_PATTERN);
+  const end = start + token.length;
+
+  pathPattern.lastIndex = start + 1;
+  for (let match = pathPattern.exec(message); match !== null && match.index < end; match = pathPattern.exec(message)) {
+    const firstPathText = message.slice(start, match.index);
+    if (COLON_ROOT_PATTERN.test(match[0]) || !isFolder(readDiskPath(firstPathText))) return firstPathText;
+    pathPattern.lastIndex = match.index + 1;
+  }
+
+  return token;
+}
+
+/**
  * A token that is no path on disk stays as it is, since an error message the user's code throws, such as one
  * that quotes a regular expression, can hold text that looks like a path.
  * @param {string} token An absolute path or file URL, with any punctuation that follows it in the message.
@@ -124,7 +156,8 @@ async function formatPathToken(token) {
     }
   }
   file = readDiskPath(file);
-  if (!isPathOnDisk(file)) return token;
+  // The running platform's rules, for a path that the user's code wrote. On POSIX a drive is the start of a relative name.
+  if (!isAbsolute(file) || !isPathOnDisk(file)) return token;
   try {
     // The last name resolves too, since a thrown message can name a link, such as the working directory's spelling.
     realFile = await findRealPath(file);
@@ -151,14 +184,14 @@ function splitPunctuation(token) {
 
 /**
  * @param {string} pathText A path as a message names it, or text that starts with one.
- * @returns {string} The text with no Windows long path prefix, and with no slash before a drive on Windows. Only
- *   its start changes.
+ * @returns {string} The text with no Windows long path prefix and no \\.\ prefix of a drive or a UNC share, and with
+ *   no slash before a drive on Windows. Only its start changes.
  */
 function readDiskPath(pathText) {
   if (process.platform === 'win32' && URL_PATHNAME_DRIVE_PATTERN.test(pathText)) return pathText.slice(1);
-  if (pathText.startsWith(WINDOWS_LONG_UNC_PREFIX)) return `${UNC_PREFIX}${pathText.slice(WINDOWS_LONG_UNC_PREFIX.length)}`;
+  if (WINDOWS_UNC_PREFIX_PATTERN.test(pathText)) return pathText.replace(WINDOWS_UNC_PREFIX_PATTERN, UNC_PREFIX);
   if (pathText.startsWith(WINDOWS_LONG_PATH_PREFIX)) return pathText.slice(WINDOWS_LONG_PATH_PREFIX.length);
-  return pathText;
+  return pathText.replace(WINDOWS_DEVICE_DRIVE_PREFIX_PATTERN, '');
 }
 
 /**
